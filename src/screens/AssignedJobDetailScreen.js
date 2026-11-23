@@ -32,6 +32,7 @@ export default function AssignedJobDetailScreen() {
           dueDate: j.dueDate ? new Date(j.dueDate).toDateString() : null,
           started: !!j.startedAt,
           ended: !!j.endedAt,
+          isSelfAssigned: !!j.isSelfAssigned,
         });
       }
     } catch (e) {}
@@ -142,6 +143,11 @@ export default function AssignedJobDetailScreen() {
               {/* <Image source={require('../assets/assigned2.png')} style={{ width: 10, height: 13.5 }} /> */}
               <Text style={{ fontSize: 16, fontFamily: 'Inter_600SemiBold', color: '#454545' }}>{job.client}</Text>
             </View>
+            {job.isSelfAssigned ? (
+              <View style={{ backgroundColor: '#F3E8FF', borderRadius: 4, paddingVertical: 2, paddingHorizontal: 6, borderWidth: 1, borderColor: '#E9D5FF' }}>
+                <Text style={{ fontSize: 9, color: '#7E22CE', fontWeight: '700' }}>Self Assigned</Text>
+              </View>
+            ) : null}
             {/* <View style={{ backgroundColor: '#FFF0C7', borderRadius: 4, paddingVertical: 4, paddingHorizontal: 10, borderWidth: 1, borderColor: '#FFF0C7' }}>
               <Text style={{ fontSize: 10, color: '#987500', fontFamily: 'Inter_500Medium' }}>{job.tag}</Text>
             </View> */}
@@ -231,7 +237,14 @@ export default function AssignedJobDetailScreen() {
                     <Text style={{ color: '#374151', fontFamily: 'Inter_500Medium', fontSize: 8 }}>Navigate</Text>
                   </View>
                 </TouchableOpacity>
-              )
+              ),
+              job.isSelfAssigned ? (
+                <TouchableOpacity key="edit" onPress={() => navigation.navigate('AssignedJobs', { editJobId: job.id })}>
+                  <View style={{ backgroundColor: '#F3E8FF', borderColor: '#D8B4FE', borderWidth: 1, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6 }}>
+                    <Text style={{ color: '#7E22CE', fontFamily: 'Inter_600SemiBold', fontSize: 8 }}>Edit job</Text>
+                  </View>
+                </TouchableOpacity>
+              ) : null
             ]; })()}
             {String(job.status).toLowerCase() === 'pending' && !job.started && !job.ended ? (
               <TouchableOpacity onPress={async () => {

@@ -23,6 +23,7 @@ import { listMyTickets, createTicket, updateTicket, updateTicketStatus, listStaf
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const STATUS_OPTIONS = [
+    { label: 'All', value: 'ALL', color: '#1E293B', bg: '#F1F5F9' },
     { label: 'Schedule', value: 'SCHEDULE', color: '#6366F1', bg: '#EEF2FF' },
     { label: 'In Progress', value: 'IN_PROGRESS', color: '#F59E0B', bg: '#FFFBEB' },
     { label: 'Review', value: 'REVIEW', color: '#8B5CF6', bg: '#F5F3FF' },
@@ -36,7 +37,7 @@ export default function TicketScreen({ navigation, route }) {
     const [staff, setStaff] = useState([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
-    const [filterTab, setFilterTab] = useState(route?.params?.initialStatus || 'SCHEDULE');
+    const [filterTab, setFilterTab] = useState(route?.params?.initialStatus || 'ALL');
 
     // Modal States
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -200,7 +201,7 @@ export default function TicketScreen({ navigation, route }) {
     };
 
     const renderTicketItem = ({ item }) => {
-        const currentStatus = STATUS_OPTIONS.find(s => s.value === item.status) || STATUS_OPTIONS[0];
+        const currentStatus = STATUS_OPTIONS.find(s => s.value === item.status) || STATUS_OPTIONS[1];
         const isCreator = Number(item.allocatedBy) === Number(currentUser?.id);
         const isAssignedToMe = Number(item.allocatedTo) === Number(currentUser?.id);
 
@@ -304,7 +305,7 @@ export default function TicketScreen({ navigation, route }) {
         return '#F3F4F6';
     };
 
-    const filteredTickets = tickets.filter(t => t.status === filterTab);
+    const filteredTickets = tickets.filter(t => filterTab === 'ALL' || t.status === filterTab);
 
     return (
         <SafeAreaView style={styles.screen}>
@@ -315,22 +316,27 @@ export default function TicketScreen({ navigation, route }) {
                 </TouchableOpacity>
             </View>
 
-            <View style={styles.tabBar}>
+            <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.tabBarWrapper}
+                contentContainerStyle={styles.tabBar}
+            >
                 {STATUS_OPTIONS.map(tab => (
                     <TouchableOpacity
                         key={tab.value}
                         style={[styles.tab, filterTab === tab.value && styles.activeTab]}
                         onPress={() => {
-                        setFilterTab(tab.value);
-                        setCurrentPage(1);
-                    }}
+                            setFilterTab(tab.value);
+                            setCurrentPage(1);
+                        }}
                     >
-                        <Text style={[styles.tabText, filterTab === tab.value && styles.activeTabText]}>
+                        <Text style={[styles.tabText, filterTab === tab.value && styles.activeTabText]} numberOfLines={1}>
                             {tab.label}
                         </Text>
                     </TouchableOpacity>
                 ))}
-            </View>            {loading && !refreshing ? (
+            </ScrollView>            {loading && !refreshing ? (
                 <ActivityIndicator size="large" color="#125EC9" style={{ marginTop: 50 }} />
             ) : (
                 <FlatList
@@ -542,7 +548,7 @@ export default function TicketScreen({ navigation, route }) {
 
                                     <Text style={styles.label}>Change Status To:</Text>
                                     <View style={styles.statusRow}>
-                                        {STATUS_OPTIONS.map(s => (
+                                        {STATUS_OPTIONS.filter(s => s.value !== 'ALL').map(s => (
                                             <TouchableOpacity
                                                 key={s.value}
                                                 disabled={selectedTicket.isClosed}
@@ -627,23 +633,23 @@ const styles = StyleSheet.create({
     tabBar: {
         flexDirection: 'row',
         backgroundColor: '#fff',
-        paddingVertical: 12,
-        paddingHorizontal: 12,
+        paddingVertical: 10,
+        paddingHorizontal: 8,
         borderBottomWidth: 1,
         borderBottomColor: '#F3F4F6',
-        gap: 8,
+        gap: 6,
     },
     tab: {
         flex: 1,
-        paddingVertical: 10,
+        paddingVertical: 8,
         alignItems: 'center',
-        borderRadius: 12,
+        borderRadius: 10,
         backgroundColor: '#F9FAFB',
         borderWidth: 1,
         borderColor: '#F3F4F6',
     },
     activeTab: { backgroundColor: '#125EC9', borderColor: '#125EC9' },
-    tabText: { fontSize: 11, fontWeight: '800', color: '#6B7280', textTransform: 'uppercase' },
+    tabText: { fontSize: 10, fontWeight: '800', color: '#6B7280', textTransform: 'uppercase' },
     activeTabText: { color: '#fff' },
 
     list: { padding: 16 },

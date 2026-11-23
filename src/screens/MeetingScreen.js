@@ -10,6 +10,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { notifySuccess, notifyError, notifyInfo } from '../utils/notify';
 
 const MEETING_STATUS_TABS = [
+  { label: 'All', value: 'ALL' },
   { label: 'Schedule', value: 'SCHEDULE' },
   { label: 'In Progress', value: 'IN_PROGRESS' },
   { label: 'Done', value: 'DONE' },
@@ -26,7 +27,7 @@ export default function MeetingScreen({ navigation, route }) {
   const [selectedMeetingForStatus, setSelectedMeetingForStatus] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(3);
-  const [filterTab, setFilterTab] = useState('SCHEDULE');
+  const [filterTab, setFilterTab] = useState('ALL');
 
   // Form State
   const [title, setTitle] = useState('');
@@ -326,7 +327,7 @@ export default function MeetingScreen({ navigation, route }) {
     </View>
   );
 
-  const filteredMeetings = meetings.filter(m => (m.status || 'SCHEDULE') === filterTab);
+  const filteredMeetings = meetings.filter(m => filterTab === 'ALL' || (m.status || 'SCHEDULE') === filterTab);
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -337,19 +338,27 @@ export default function MeetingScreen({ navigation, route }) {
         </TouchableOpacity>
       </View>
 
-      <View style={styles.tabBar}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.tabBarWrapper}
+        contentContainerStyle={styles.tabBar}
+      >
         {MEETING_STATUS_TABS.map(tab => (
           <TouchableOpacity
             key={tab.value}
             style={[styles.tab, filterTab === tab.value && styles.activeTab]}
-            onPress={() => setFilterTab(tab.value)}
+            onPress={() => {
+              setFilterTab(tab.value);
+              setCurrentPage(1);
+            }}
           >
-            <Text style={[styles.tabText, filterTab === tab.value && styles.activeTabText]}>
+            <Text style={[styles.tabText, filterTab === tab.value && styles.activeTabText]} numberOfLines={1}>
               {tab.label}
             </Text>
           </TouchableOpacity>
         ))}
-      </View>
+      </ScrollView>
 
       {loading ? (
         <ActivityIndicator size="large" color="#125EC9" style={{ marginTop: 50 }} />
@@ -899,34 +908,31 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
     color: '#DC2626',
   },
-  tabBar: {
-    flexDirection: 'row',
+  tabBarWrapper: {
     backgroundColor: '#fff',
-    paddingVertical: 12,
-    paddingHorizontal: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#F3F4F6',
+    flexGrow: 0,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
     gap: 8,
   },
   tab: {
-    flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
     alignItems: 'center',
-    borderRadius: 12,
+    justifyContent: 'center',
+    borderRadius: 10,
     backgroundColor: '#F9FAFB',
     borderWidth: 1,
-    borderColor: '#F3F4F6',
+    borderColor: '#E5E7EB',
   },
-  activeTab: {
-    backgroundColor: '#125EC9',
-    borderColor: '#125EC9',
-  },
-  tabText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#6B7280',
-    textTransform: 'uppercase',
-  },
+  activeTab: { backgroundColor: '#125EC9', borderColor: '#125EC9' },
+  tabText: { fontSize: 11, fontWeight: '700', color: '#6B7280', textTransform: 'uppercase' },
   activeTabText: {
     color: '#fff',
   },

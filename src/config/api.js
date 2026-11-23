@@ -829,6 +829,56 @@ export async function listMyAssignedJobs() {
   return resp.data;
 }
 
+export async function createSelfAssignedJob(payload) {
+  const resp = await api.post('/sales/assigned-jobs', payload);
+  return resp.data;
+}
+
+export async function updateSelfAssignedJob(id, payload) {
+  const resp = await api.put(`/sales/assigned-jobs/${encodeURIComponent(String(id))}`, payload);
+  return resp.data;
+}
+
+export async function getPlacesAutocomplete(input) {
+  try {
+    const resp = await api.get(`/sales/places-autocomplete?input=${encodeURIComponent(input)}`);
+    if (resp.data && Array.isArray(resp.data.predictions) && resp.data.predictions.length > 0) {
+      return resp.data;
+    }
+  } catch (e) {
+    console.warn('Backend places-autocomplete error:', e?.message);
+  }
+  try {
+    const GOOGLE_MAPS_API_KEY = 'AIzaSyBukqAGI9NioKWUOgzVs0vXrBOg9DnbwLo';
+    const url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(input)}&key=${GOOGLE_MAPS_API_KEY}`;
+    const resp = await fetch(url);
+    const data = await resp.json();
+    return { success: data.status === 'OK' || data.status === 'ZERO_RESULTS', predictions: data.predictions || [] };
+  } catch (err) {
+    return { success: false, predictions: [] };
+  }
+}
+
+export async function getPlaceDetails(placeId) {
+  try {
+    const resp = await api.get(`/sales/place-details?placeId=${encodeURIComponent(placeId)}`);
+    if (resp.data && resp.data.result) {
+      return resp.data;
+    }
+  } catch (e) {
+    console.warn('Backend place-details error:', e?.message);
+  }
+  try {
+    const GOOGLE_MAPS_API_KEY = 'AIzaSyBukqAGI9NioKWUOgzVs0vXrBOg9DnbwLo';
+    const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${encodeURIComponent(placeId)}&fields=formatted_address,geometry&key=${GOOGLE_MAPS_API_KEY}`;
+    const resp = await fetch(url);
+    const data = await resp.json();
+    return { success: data.status === 'OK', result: data.result || null };
+  } catch (err) {
+    return { success: false, result: null };
+  }
+}
+
 export async function listMyClients() {
   const resp = await api.get('/sales/my-clients');
   return resp.data;
@@ -1208,6 +1258,27 @@ export async function transferActivity(id, targetUserId) {
   return resp.data;
 }
 
+export async function listActivityTitles() {
+  try {
+    const resp = await api.get('/activities/titles');
+    if (resp.data && resp.data.success) return resp.data;
+  } catch (e) {
+    // fallback
+  }
+  const resp = await api.get('/admin/task-management/activity-titles');
+  return resp.data;
+}
+
+export async function createActivityTitle(title) {
+  const resp = await api.post('/activities/titles', { title });
+  return resp.data;
+}
+
+export async function createBulkActivities(payload) {
+  const resp = await api.post('/activities/bulk', payload);
+  return resp.data;
+}
+
 // Tickets
 export async function listMyTickets() {
   const resp = await api.get('/tickets/my');
@@ -1276,6 +1347,16 @@ export async function listMyOrders() {
 }
 
 // Team Leader APIs
+export async function getLateArrivalSettings() {
+  const resp = await api.get('/attendance/late-arrival-settings');
+  return resp.data;
+}
+
+export async function getMyLateRequests(params) {
+  const resp = await api.get('/attendance/late-approval/my', { params });
+  return resp.data;
+}
+
 export async function getTeamLeaderStatus() {
   const resp = await api.get('/staff/team/status');
   return resp.data;
@@ -1350,7 +1431,8 @@ export async function getTeamOutdoorRequests(status) {
 }
 
 export async function reviewTeamOutdoorRequest(id, status, rejectionReason) {
-  const resp = await api.patch('/staff/team/outdoor-request/' + id + '/review', { status, rejectionReason });
+  const payload = (typeof status === 'object' && status !== null) ? status : { status, rejectionReason };
+  const resp = await api.patch('/staff/team/outdoor-request/' + id + '/review', payload);
   return resp.data;
 }
 

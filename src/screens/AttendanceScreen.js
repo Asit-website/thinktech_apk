@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import BottomNav from '../components/BottomNav';
-import { endBreak, getAttendanceStatus, punchInWithPhoto, punchOutWithPhoto, startBreak, listMyLeaveRequests, getMyLeaveCategories, getMyProfile, API_BASE_URL, getTeamLeaderStatus, submitOutdoorDutyRequest, getMyOutdoorDutyRequests, cancelOutdoorDutyRequest } from '../config/api';
+import { endBreak, getAttendanceStatus, punchInWithPhoto, punchOutWithPhoto, startBreak, listMyLeaveRequests, getMyLeaveCategories, getMyProfile, API_BASE_URL, getTeamLeaderStatus, submitOutdoorDutyRequest, getMyOutdoorDutyRequests, cancelOutdoorDutyRequest, getLateArrivalSettings, getMyLateRequests } from '../config/api';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { formatAddress, locationTrackingService } from '../services/locationService';
 // NOTE: Avoid static import of expo-location on web to prevent bundler crash; use dynamic import when needed
@@ -24,6 +24,37 @@ export default function AttendanceScreen({ navigation }) {
   const [hasLeavePolicy, setHasLeavePolicy] = useState(false);
   const [user, setUser] = useState(null);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+
+  // Late Arrival Approval Setting & My Late Requests State
+  const [lateApprovalEnabled, setLateApprovalEnabled] = useState(false);
+  const [showMyLateModal, setShowMyLateModal] = useState(false);
+  const [myLateRequests, setMyLateRequests] = useState([]);
+  const [myLateLoading, setMyLateLoading] = useState(false);
+  const [myLateFilter, setMyLateFilter] = useState('ALL');
+
+  const loadLateSettings = async () => {
+    try {
+      const res = await getLateArrivalSettings();
+      if (res?.success) {
+        setLateApprovalEnabled(Boolean(res.enabled));
+        AsyncStorage.setItem('cached_late_approval_enabled', res.enabled ? 'true' : 'false').catch(() => {});
+      }
+    } catch (_) {}
+  };
+
+  const loadMyLateRequests = async () => {
+    setMyLateLoading(true);
+    try {
+      const res = await getMyLateRequests();
+      if (res?.success) {
+        setMyLateRequests(res.list || []);
+      }
+    } catch (e) {
+      console.error('Failed to load my late requests:', e);
+    } finally {
+      setMyLateLoading(false);
+    }
+  };
 
   // Outdoor Duty State
   const [showOutdoorModal, setShowOutdoorModal] = useState(false);
@@ -67,6 +98,22 @@ export default function AttendanceScreen({ navigation }) {
       notifyError('Please select at least one date');
       return;
     }
+
+    // Client-side validation: Block if attendance / punch is already marked for any selected date
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const punchedDate = odDates.find(d => {
+      const dStr = String(d).slice(0, 10);
+      if (dStr === todayStr && (status?.punchedInAt || status?.isPunchedIn || status?.punchedOutAt || ['PRESENT', 'HALF_DAY', 'OVERTIME'].includes(String(status?.status || '').toUpperCase()))) {
+        return true;
+      }
+      return false;
+    });
+
+    if (punchedDate) {
+      notifyError(`Attendance already marked for ${String(punchedDate).slice(0, 10)}. Attendance Pre-Approval cannot be applied for a date with existing punch.`);
+      return;
+    }
+
     setOdSubmitting(true);
     try {
       const resp = await submitOutdoorDutyRequest({
@@ -135,26 +182,50 @@ export default function AttendanceScreen({ navigation }) {
   const [teamLeaderInfo, setTeamLeaderInfo] = useState(null);
   const pendingPunchInRef = React.useRef(false);
 
+  // Immediately hydrate cached team leader and late approval settings
+  useEffect(() => {
+    (async () => {
+      try {
+        const [cached, cachedInfo, cachedLate] = await Promise.all([
+          AsyncStorage.getItem('cached_is_team_leader'),
+          AsyncStorage.getItem('cached_team_leader_info'),
+          AsyncStorage.getItem('cached_late_approval_enabled')
+        ]);
+        if (cached === 'true') {
+          setIsTeamLeader(true);
+          if (cachedInfo) {
+            try { setTeamLeaderInfo(JSON.parse(cachedInfo)); } catch (_) {}
+          }
+        }
+        if (cachedLate === 'true') {
+          setLateApprovalEnabled(true);
+        }
+      } catch (_) {}
+    })();
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       let active = true;
       (async () => {
+        loadLateSettings();
         try {
           const res = await getTeamLeaderStatus();
-          if (active) {
-            if (res?.success && res.isTeamLeader) {
+          if (active && res?.success) {
+            if (res.isTeamLeader) {
               setIsTeamLeader(true);
               setTeamLeaderInfo(res);
+              AsyncStorage.setItem('cached_is_team_leader', 'true').catch(() => {});
+              AsyncStorage.setItem('cached_team_leader_info', JSON.stringify(res)).catch(() => {});
             } else {
               setIsTeamLeader(false);
               setTeamLeaderInfo(null);
+              AsyncStorage.setItem('cached_is_team_leader', 'false').catch(() => {});
+              AsyncStorage.removeItem('cached_team_leader_info').catch(() => {});
             }
           }
         } catch (_) {
-          if (active) {
-            setIsTeamLeader(false);
-            setTeamLeaderInfo(null);
-          }
+          // On network error or timeout, do NOT reset to false; keep cached status!
         }
       })();
       return () => { active = false; };
@@ -1034,6 +1105,16 @@ export default function AttendanceScreen({ navigation }) {
               onPress={() => navigation.navigate('TeamManagement')}
             />
           )}
+          {lateApprovalEnabled && (
+            <QuickAction
+              title="My Late Request"
+              icon={require('../assets/journal-check.png')}
+              onPress={() => {
+                loadMyLateRequests();
+                setShowMyLateModal(true);
+              }}
+            />
+          )}
         </View>
 
         <View style={styles.activityWrap}>
@@ -1650,6 +1731,209 @@ export default function AttendanceScreen({ navigation }) {
               }}
             />
           )}
+        </SafeAreaView>
+      </Modal>
+
+      {/* MODAL: My Late Punch Requests */}
+      <Modal
+        visible={showMyLateModal}
+        animationType="slide"
+        onRequestClose={() => setShowMyLateModal(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: '#F8FAFC' }}>
+          {/* Header */}
+          <View style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingHorizontal: 16,
+            paddingVertical: 14,
+            backgroundColor: '#FFFFFF',
+            borderBottomWidth: 1,
+            borderBottomColor: '#E2E8F0'
+          }}>
+            <View>
+              <Text style={{ fontSize: 18, fontWeight: '700', color: '#0F172A' }}>My Late Requests</Text>
+              <Text style={{ fontSize: 12, color: '#64748B' }}>Late punch-in approval status & history</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setShowMyLateModal(false)}
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: 16,
+                backgroundColor: '#F1F5F9',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              <Text style={{ fontSize: 16, color: '#64748B', fontWeight: 'bold' }}>✕</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Filter Bar */}
+          <View style={{
+            flexDirection: 'row',
+            backgroundColor: '#FFFFFF',
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            borderBottomWidth: 1,
+            borderBottomColor: '#E2E8F0',
+            gap: 8
+          }}>
+            {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map((st) => {
+              const active = myLateFilter === st;
+              const count = st === 'ALL'
+                ? myLateRequests.length
+                : myLateRequests.filter(r => r.status === st).length;
+              return (
+                <TouchableOpacity
+                  key={st}
+                  onPress={() => setMyLateFilter(st)}
+                  style={{
+                    paddingVertical: 6,
+                    paddingHorizontal: 12,
+                    borderRadius: 20,
+                    backgroundColor: active ? '#0F3B8C' : '#F1F5F9'
+                  }}
+                >
+                  <Text style={{
+                    fontSize: 12,
+                    fontWeight: '600',
+                    color: active ? '#FFFFFF' : '#475569'
+                  }}>
+                    {st === 'ALL' ? 'All' : st.charAt(0) + st.slice(1).toLowerCase()} ({count})
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* List */}
+          <ScrollView
+            style={{ flex: 1, padding: 14 }}
+            refreshControl={
+              <RefreshControl refreshing={myLateLoading} onRefresh={loadMyLateRequests} />
+            }
+          >
+            {myLateLoading && myLateRequests.length === 0 ? (
+              <ActivityIndicator color="#0F3B8C" style={{ marginTop: 40 }} />
+            ) : myLateRequests.filter(r => myLateFilter === 'ALL' || r.status === myLateFilter).length === 0 ? (
+              <View style={{ alignItems: 'center', marginTop: 60 }}>
+                <Text style={{ fontSize: 14, color: '#94A3B8' }}>No late punch requests found.</Text>
+              </View>
+            ) : (
+              myLateRequests
+                .filter(r => myLateFilter === 'ALL' || r.status === myLateFilter)
+                .map((item) => {
+                  const isApproved = item.status === 'APPROVED';
+                  const isRejected = item.status === 'REJECTED';
+                  const isPending = item.status === 'PENDING';
+                  const statusBg = isApproved ? '#DEF7EC' : (isRejected ? '#FDE8E8' : '#FEF3C7');
+                  const statusText = isApproved ? '#03543F' : (isRejected ? '#9B1C1C' : '#92400E');
+                  const reviewerName = item.reviewer?.profile?.name || item.reviewer?.name || (item.reviewedBy ? 'Admin' : null);
+
+                  return (
+                    <View
+                      key={item.id}
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        borderRadius: 12,
+                        padding: 14,
+                        marginBottom: 12,
+                        borderWidth: 1,
+                        borderColor: '#E2E8F0',
+                        shadowColor: '#000',
+                        shadowOpacity: 0.04,
+                        shadowRadius: 4,
+                        elevation: 2
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 15, fontWeight: '700', color: '#0F172A' }}>
+                          📅 {item.date}
+                        </Text>
+                        <View style={{
+                          backgroundColor: statusBg,
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 6
+                        }}>
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: statusText }}>
+                            {item.status}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={{
+                        marginTop: 10,
+                        backgroundColor: '#F8FAFC',
+                        borderRadius: 8,
+                        padding: 10,
+                        gap: 4
+                      }}>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                          <Text style={{ fontSize: 12, color: '#64748B' }}>Shift Start:</Text>
+                          <Text style={{ fontSize: 12, fontWeight: '600', color: '#1E293B' }}>{item.shiftStartTime || '--:--'}</Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                          <Text style={{ fontSize: 12, color: '#64748B' }}>Punched In:</Text>
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }}>
+                            {item.punchedInAt ? new Date(item.punchedInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--'}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                          <Text style={{ fontSize: 12, color: '#64748B' }}>Late By:</Text>
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }}>
+                            {item.lateMinutes} mins
+                          </Text>
+                        </View>
+                      </View>
+
+                      {item.isWaived ? (
+                        <View style={{
+                          alignSelf: 'flex-start',
+                          backgroundColor: '#E0F2FE',
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 4,
+                          marginTop: 8
+                        }}>
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#0284C7' }}>
+                            ✓ Late Waived Off
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      {!isPending ? (
+                        <View style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                          <Text style={{ fontSize: 12, fontWeight: '600', color: isApproved ? '#059669' : '#DC2626' }}>
+                            {isApproved ? '✓ Approved by ' : '✕ Rejected by '}
+                            <Text style={{ color: '#0F172A', fontWeight: '700' }}>
+                              {reviewerName || (isApproved ? 'Approved' : 'Rejected')}
+                            </Text>
+                          </Text>
+                          {item.reviewedAt ? (
+                            <Text style={{ fontSize: 11, color: '#64748B', marginTop: 1 }}>
+                              {new Date(item.reviewedAt).toLocaleDateString()}
+                            </Text>
+                          ) : null}
+                          {item.adminRemarks ? (
+                            <Text style={{ fontSize: 11, color: '#475569', fontStyle: 'italic', marginTop: 2 }}>
+                              "{item.adminRemarks}"
+                            </Text>
+                          ) : null}
+                        </View>
+                      ) : (
+                        <Text style={{ fontSize: 11, color: '#D97706', marginTop: 8, fontStyle: 'italic' }}>
+                          ⏳ Awaiting HR / TL review
+                        </Text>
+                      )}
+                    </View>
+                  );
+                })
+            )}
+          </ScrollView>
         </SafeAreaView>
       </Modal>
     </SafeAreaView>

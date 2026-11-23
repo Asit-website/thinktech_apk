@@ -46,11 +46,7 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_LOCATION",
         "android.permission.INTERNET"
-      ],
-      "navigationBar": {
-        "backgroundColor": "#000000",
-        "barStyle": "light-content"
-      }
+      ]
     },
     "web": {
       "bundler": "metro"
@@ -90,7 +86,16 @@
           "photosPermission": "Allow Godown Management to access your photos for slip images."
         }
       ],
-      "./plugins/withAndroidHardwareFeatures"
+      "./plugins/withAndroidHardwareFeatures",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableProguardInReleaseBuilds": true,
+            "extraProguardRules": "-keep class com.facebook.react.** { *; }\n-keep class com.facebook.jni.** { *; }\n-keep class com.swmansion.rnscreens.** { *; }\n-keep class com.th3rdwave.safeareacontext.** { *; }\n-keep class com.reactnativecommunity.asyncstorage.** { *; }\n-keep class com.ReactNativeBlobUtil.** { *; }\n-keep class org.w3c.dom.** { *; }\n-dontwarn org.w3c.dom.**\n-dontwarn com.ReactNativeBlobUtil.**\n-dontwarn com.facebook.react.**"
+          }
+        }
+      ]
     ],
     "extra": {
       "eas": {

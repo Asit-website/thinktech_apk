@@ -13,6 +13,7 @@ import {
   KeyboardAvoidingView,
   Platform
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BottomNav from '../components/BottomNav';
 import CustomDatePicker from '../components/CustomDatePicker';
 import CustomTimePicker from '../components/CustomTimePicker';
@@ -90,6 +91,7 @@ function toIsoDate(d) {
 }
 
 export default function CalendarScreen({ navigation, route }) {
+  const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState(route?.params?.initialTab || 'calendar');
   const [monthDate, setMonthDate] = useState(new Date());
   const [loading, setLoading] = useState(false);
@@ -636,7 +638,17 @@ export default function CalendarScreen({ navigation, route }) {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.modalBackdrop}
         >
-          <View style={styles.modalSheet}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFillObject}
+            activeOpacity={1}
+            onPress={() => setRegModalOpen(false)}
+          />
+          <View
+            style={[
+              styles.modalSheet,
+              { paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 36 : 24) + 16 }
+            ]}
+          >
             {/* Modal Header */}
             <View style={styles.modalHeader}>
               <View>
@@ -651,7 +663,7 @@ export default function CalendarScreen({ navigation, route }) {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+            <ScrollView style={{ flexShrink: 1, maxHeight: 400 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {/* Field 1: Date */}
               <View style={styles.formGroup}>
                 <Text style={styles.formLabel}>Date to Regularize *</Text>
@@ -987,9 +999,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
-    padding: 20,
-    paddingBottom: Platform.OS === 'ios' ? 34 : 20,
-    maxHeight: '85%'
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    maxHeight: '90%'
   },
   modalHeader: {
     flexDirection: 'row',

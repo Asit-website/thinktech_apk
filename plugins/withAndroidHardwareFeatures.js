@@ -1,7 +1,8 @@
-const { withAndroidManifest } = require('@expo/config-plugins');
+const { withAndroidManifest, withAndroidStyles } = require('@expo/config-plugins');
 
 function withAndroidHardwareFeatures(config) {
-  return withAndroidManifest(config, async (config) => {
+  // 1. Manifest modifications: Mark hardware features as optional
+  config = withAndroidManifest(config, async (config) => {
     const manifest = config.modResults.manifest;
 
     if (!manifest['uses-feature']) {
@@ -39,6 +40,27 @@ function withAndroidHardwareFeatures(config) {
 
     return config;
   });
+
+  // 2. Styles modifications: Opt out of Android 15 edge-to-edge enforcement for legacy system bar calls
+  config = withAndroidStyles(config, async (config) => {
+    const styles = config.modResults;
+    const appTheme = styles.resources?.style?.find((s) => s.$?.name === 'AppTheme');
+    if (appTheme) {
+      if (!appTheme.item) appTheme.item = [];
+      const exists = appTheme.item.some(
+        (i) => i.$?.name === 'android:windowOptOutEdgeToEdgeEnforcement'
+      );
+      if (!exists) {
+        appTheme.item.push({
+          $: { name: 'android:windowOptOutEdgeToEdgeEnforcement' },
+          _: 'true',
+        });
+      }
+    }
+    return config;
+  });
+
+  return config;
 }
 
 module.exports = withAndroidHardwareFeatures;

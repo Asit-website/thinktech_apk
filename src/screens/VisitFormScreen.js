@@ -16,9 +16,21 @@ import CustomDateTimePicker from '../components/CustomDateTimePicker';
 
 
 
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
 export default function VisitFormScreen({ navigation }) {
 
   const route = useRoute();
+  const [assignedJobLocation, setAssignedJobLocation] = React.useState(null);
 
   const [visitDate, setVisitDate] = React.useState(null);
 
@@ -222,7 +234,8 @@ export default function VisitFormScreen({ navigation }) {
 
           if (c.clientType) setClientType(c.clientType);
 
-          if (c.location) setLocation(c.location);
+          if (job?.clientAddress || c.location) setLocation(job?.clientAddress || c.location);
+          setAssignedJobLocation({ address: job?.clientAddress || c.location || '', lat: job?.clientLat || null, lng: job?.clientLng || null });
 
         }
 
@@ -444,6 +457,24 @@ export default function VisitFormScreen({ navigation }) {
         }
       }
 
+      if (route?.params?.fromJobId && assignedJobLocation) {
+        if (typeof geo.lat !== 'number' || typeof geo.lng !== 'number') {
+          notifyError('GPS location is required to verify you are at the assigned client location.');
+          setSubmitting(false);
+          return;
+        }
+        if (assignedJobLocation.lat && assignedJobLocation.lng) {
+          const dist = haversineMeters(geo.lat, geo.lng, assignedJobLocation.lat, assignedJobLocation.lng);
+          const allowedRadius = 300; // 300 meters
+          if (dist > allowedRadius) {
+            const distText = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`;
+            notifyError(`Outside assigned location (${distText} away). Form can only be submitted at the assigned client location.`);
+            setSubmitting(false);
+            return;
+          }
+        }
+      }
+
       const res = await submitVisitForm({
 
         visitDate,
@@ -555,6 +586,27 @@ export default function VisitFormScreen({ navigation }) {
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
 
           {/* Visit Details */}
+
+          {route?.params?.fromJobId ? (
+            <View style={{
+              backgroundColor: '#EFF6FF',
+              borderWidth: 1,
+              borderColor: '#BFDBFE',
+              borderRadius: 10,
+              padding: 12,
+              marginBottom: 16,
+            }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#1E40AF', marginBottom: 2 }}>
+                📍 Assigned Job Location Enforced
+              </Text>
+              <Text style={{ fontSize: 12, color: '#334155', fontWeight: '500' }}>
+                {assignedJobLocation?.address || location || 'Assigned Client Location'}
+              </Text>
+              <Text style={{ fontSize: 11, color: '#D97706', marginTop: 4, fontWeight: '600' }}>
+                ⚠️ Submission allowed only at this assigned client location.
+              </Text>
+            </View>
+          ) : null}
 
           <Text style={styles.sectionTitle}>Visit Details</Text>
 

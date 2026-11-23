@@ -137,6 +137,81 @@ export default function HistoryScreen({ navigation }) {
   }, [history?.summary]);
   const progressColors = ['#0090F6', '#CA0000', '#999400', '#9500F8', '#007B80', '#FFAB00', '#6B7280'];
 
+  const formatDurationHM = (sec) => {
+    const s = Math.max(0, Number(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (h === 0 && m === 0) return '0h 00m';
+    if (h === 0) return `${m}m`;
+    return `${h}h ${String(m).padStart(2, '0')}m`;
+  };
+
+  const labelForShortDate = (iso) => {
+    if (!iso) return '';
+    const [y, m, dt] = String(iso).slice(0, 10).split('-').map(Number);
+    const d = new Date(y, m - 1, dt);
+    return d.toLocaleDateString(undefined, { day: '2-digit', month: 'short' });
+  };
+
+  const weeklyData = useMemo(() => {
+    const days = Array.isArray(history?.days) ? history.days : [];
+    if (!days.length) return { weeks: [], totalMonthSeconds: 0, avgWeeklySeconds: 0 };
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const weeks = [];
+    let currentWeek = null;
+    let weekNum = 1;
+
+    days.forEach((d) => {
+      const [y, m, dt] = String(d.date).slice(0, 10).split('-').map(Number);
+      const dateObj = new Date(y, m - 1, dt);
+      const dayOfWeek = dateObj.getDay(); // 0 is Sunday, 1 is Monday
+
+      if (!currentWeek) {
+        currentWeek = {
+          weekNumber: weekNum,
+          startDate: d.date,
+          endDate: d.date,
+          totalSeconds: 0,
+          workDaysCount: 0,
+          days: [],
+          isCurrentWeek: false
+        };
+        weeks.push(currentWeek);
+      }
+
+      currentWeek.endDate = d.date;
+      currentWeek.days.push(d);
+
+      if (d.date === todayStr) {
+        currentWeek.isCurrentWeek = true;
+      }
+
+      const sec = Number(
+        d.totalDurationSeconds ||
+        d.workingSeconds ||
+        (Number(d.totalWorkHours || 0) > 0 ? Number(d.totalWorkHours) * 3600 : 0) ||
+        0
+      );
+      currentWeek.totalSeconds += sec;
+
+      if (['PRESENT', 'HALF_DAY', 'OVERTIME'].includes(String(d.dayStatus || '').toUpperCase()) || sec > 0) {
+        currentWeek.workDaysCount++;
+      }
+
+      if (dayOfWeek === 0) {
+        weekNum++;
+        currentWeek = null;
+      }
+    });
+
+    const totalMonthSeconds = weeks.reduce((sum, w) => sum + w.totalSeconds, 0);
+    const activeWeeks = weeks.filter(w => w.totalSeconds > 0);
+    const avgWeeklySeconds = activeWeeks.length > 0 ? Math.round(totalMonthSeconds / activeWeeks.length) : 0;
+
+    return { weeks, totalMonthSeconds, avgWeeklySeconds };
+  }, [history?.days]);
+
   const workDays = useMemo(() => {
     const days = Array.isArray(history?.days) ? history.days : [];
 
@@ -302,6 +377,92 @@ export default function HistoryScreen({ navigation }) {
           </View>
         ) : null}
 
+        {/* Weekly Working Hours */}
+        <View style={styles.section}>
+          <View style={styles.weeklyHeaderRow}>
+            <Text style={styles.sectionTitle}>Weekly Working Hours</Text>
+            {weeklyData.totalMonthSeconds > 0 && (
+              <View style={styles.totalBadge}>
+                <Text style={styles.totalBadgeText}>
+                  Total: {formatDurationHM(weeklyData.totalMonthSeconds)}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {weeklyData.weeks.length > 0 ? (
+            <View style={styles.weeklyContainer}>
+              {weeklyData.weeks.map((w) => {
+                const targetHours = 48;
+                const pct = Math.min(100, Math.round((w.totalSeconds / (targetHours * 3600)) * 100));
+                const rangeLabel = w.startDate === w.endDate
+                  ? labelForShortDate(w.startDate)
+                  : `${labelForShortDate(w.startDate)} - ${labelForShortDate(w.endDate)}`;
+                const hoursNum = (w.totalSeconds / 3600).toFixed(1);
+                const avgDaily = w.workDaysCount > 0
+                  ? `${(w.totalSeconds / 3600 / w.workDaysCount).toFixed(1)} hrs/day`
+                  : '0 hrs/day';
+
+                return (
+                  <View
+                    key={w.weekNumber}
+                    style={[
+                      styles.weeklyCard,
+                      w.isCurrentWeek && styles.weeklyCardActive
+                    ]}
+                  >
+                    {/* Top Row: Week X and optional This Week badge */}
+                    <View style={styles.weeklyCardTop}>
+                      <Text style={styles.weeklyCardTitle}>Week {w.weekNumber}</Text>
+                      {w.isCurrentWeek && (
+                        <View style={styles.currentWeekTag}>
+                          <Text style={styles.currentWeekTagText}>This Week</Text>
+                        </View>
+                      )}
+                    </View>
+
+                    {/* Date Range */}
+                    <Text style={styles.weeklyCardRange} numberOfLines={1}>{rangeLabel}</Text>
+
+                    {/* Middle: Hours + Work Days */}
+                    <View style={{ marginVertical: 6 }}>
+                      <Text style={[styles.weeklyHoursText, w.isCurrentWeek && { color: '#0090F6' }]}>
+                        {formatDurationHM(w.totalSeconds)}
+                      </Text>
+                      <Text style={styles.weeklyWorkDaysText}>{w.workDaysCount} days worked</Text>
+                    </View>
+
+                    {/* Progress bar */}
+                    <View style={styles.weeklyBarTrack}>
+                      <View
+                        style={[
+                          styles.weeklyBarFill,
+                          {
+                            width: `${Math.max(pct, w.totalSeconds > 0 ? 3 : 0)}%`,
+                            backgroundColor: w.totalSeconds >= 36 * 3600 ? '#10B981' : '#0090F6'
+                          }
+                        ]}
+                      />
+                    </View>
+
+                    {/* Bottom Row */}
+                    <View style={styles.weeklyCardBottom}>
+                      <Text style={styles.weeklySubText}>{hoursNum} hrs</Text>
+                      <Text style={styles.weeklySubText}>{avgDaily}</Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          ) : (
+            <View style={styles.emptyWeeklyCard}>
+              <Text style={{ color: '#6B7280', fontFamily: 'Inter_400Regular' }}>
+                {loading ? 'Loading weekly hours...' : 'No weekly data available'}
+              </Text>
+            </View>
+          )}
+        </View>
+
         {/* Activity analysis with progress bars */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Activity analysis</Text>
@@ -437,7 +598,118 @@ const styles = StyleSheet.create({
   statLabel: { fontFamily: 'Inter_400Regular', color: '#6B7280', fontSize: 10 },
 
   section: { marginTop: 8, marginBottom: 12 },
-  sectionTitle: { fontFamily: ' Inter_500Medium', color: '#454545', marginBottom: 8, fontSize: 13 },
+  sectionTitle: { fontFamily: 'Inter_500Medium', color: '#454545', marginBottom: 8, fontSize: 13 },
+  weeklyHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  totalBadge: {
+    backgroundColor: '#E8F2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#CBE2FF',
+  },
+  totalBadgeText: {
+    fontFamily: 'Inter_600SemiBold',
+    color: '#0090F6',
+    fontSize: 12,
+  },
+  weeklyContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 10,
+  },
+  weeklyCard: {
+    width: '48.5%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E6EEFF',
+    padding: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  weeklyCardActive: {
+    borderColor: '#0090F6',
+    backgroundColor: '#F7FAFF',
+  },
+  weeklyCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 2,
+  },
+  weeklyCardTitle: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 13,
+    color: '#1f2c3a',
+  },
+  currentWeekTag: {
+    backgroundColor: '#0090F6',
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 4,
+  },
+  currentWeekTagText: {
+    fontFamily: 'Inter_600SemiBold',
+    color: '#FFFFFF',
+    fontSize: 9,
+  },
+  weeklyCardRange: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 11,
+    color: '#6B7280',
+  },
+  weeklyHoursText: {
+    fontFamily: 'Inter_700Bold',
+    fontSize: 16,
+    color: '#1f2c3a',
+  },
+  weeklyWorkDaysText: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 10,
+    color: '#6B7280',
+    marginTop: 2,
+  },
+  weeklyBarTrack: {
+    height: 5,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 3,
+    overflow: 'hidden',
+    marginTop: 4,
+    marginBottom: 6,
+  },
+  weeklyBarFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  weeklyCardBottom: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  weeklySubText: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 10,
+    color: '#9CA3AF',
+  },
+  emptyWeeklyCard: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E6EEFF',
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
 
   // Progress bar styles
   progressCard: {

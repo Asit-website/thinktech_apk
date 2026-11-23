@@ -406,7 +406,7 @@ export default function TeamManagementScreen({ navigation }) {
   const handleReviewOutdoor = async (id, status, rejectionReason = null) => {
     setActioningId(id);
     try {
-      const resp = await reviewTeamOutdoorRequest(id, { status, rejectionReason });
+      const resp = await reviewTeamOutdoorRequest(id, status, rejectionReason);
       if (resp?.success) {
         notifySuccess(`Outdoor duty request ${status.toLowerCase()} successfully`);
         loadOutdoorApprovals();
@@ -946,9 +946,24 @@ export default function TeamManagementScreen({ navigation }) {
                       </TouchableOpacity>
                     </View>
                   ) : (
-                    <Text style={styles.reviewedText}>
-                      {item.adminRemarks || `Status: ${item.status}`}
-                    </Text>
+                    <View style={{ marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: item.status === 'APPROVED' ? '#059669' : '#DC2626' }}>
+                        {item.status === 'APPROVED' ? '✓ Approved by ' : '✕ Rejected by '}
+                        <Text style={{ color: '#0F172A', fontWeight: '700' }}>
+                          {item.reviewer?.profile?.name || item.reviewer?.name || (item.reviewedBy ? 'Admin' : (item.status === 'APPROVED' ? 'Approved' : 'Rejected'))}
+                        </Text>
+                      </Text>
+                      {item.reviewedAt ? (
+                        <Text style={{ fontSize: 10, color: '#64748B', marginTop: 1 }}>
+                          {item.reviewedAt.slice(0, 10)}
+                        </Text>
+                      ) : null}
+                      {item.adminRemarks ? (
+                        <Text style={{ fontSize: 11, color: '#475569', fontStyle: 'italic', marginTop: 2 }}>
+                          "{item.adminRemarks}"
+                        </Text>
+                      ) : null}
+                    </View>
                   )}
                 </View>
               )}
@@ -1102,15 +1117,28 @@ export default function TeamManagementScreen({ navigation }) {
                       </View>
                     </View>
                   ) : (
-                    <View>
+                    <View style={{ marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
                       {item.isWaived ? (
                         <View style={{ alignSelf: 'flex-start', backgroundColor: '#E0F2FE', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginBottom: 4 }}>
                           <Text style={{ fontSize: 10, fontWeight: '700', color: '#0369A1' }}>LATE WAIVED OFF</Text>
                         </View>
                       ) : null}
-                      <Text style={styles.reviewedText}>
-                        {item.adminRemarks ? `Note: ${item.adminRemarks}` : (item.reviewedAt ? `Reviewed ${item.reviewedAt.slice(0, 10)}` : `Status: ${item.status}`)}
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: item.status === 'APPROVED' ? '#059669' : '#DC2626' }}>
+                        {item.status === 'APPROVED' ? '✓ Approved by ' : '✕ Rejected by '}
+                        <Text style={{ color: '#0F172A', fontWeight: '700' }}>
+                          {item.reviewer?.profile?.name || item.reviewer?.name || (item.reviewedBy ? 'Admin' : (item.status === 'APPROVED' ? 'Approved' : 'Rejected'))}
+                        </Text>
                       </Text>
+                      {item.reviewedAt ? (
+                        <Text style={{ fontSize: 10, color: '#64748B', marginTop: 1 }}>
+                          {item.reviewedAt.slice(0, 10)}
+                        </Text>
+                      ) : null}
+                      {item.adminRemarks ? (
+                        <Text style={{ fontSize: 11, color: '#475569', fontStyle: 'italic', marginTop: 2 }}>
+                          "{item.adminRemarks}"
+                        </Text>
+                      ) : null}
                     </View>
                   )}
                 </View>
@@ -1241,9 +1269,24 @@ export default function TeamManagementScreen({ navigation }) {
                       </TouchableOpacity>
                     </View>
                   ) : (
-                    <Text style={[styles.reviewedText, { marginTop: 6 }]}>
-                      {item.rejectionReason ? `Note: ${item.rejectionReason}` : (item.reviewedAt ? `Reviewed ${item.reviewedAt.slice(0, 10)}` : `Status: ${item.status}`)}
-                    </Text>
+                    <View style={{ marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: item.status === 'APPROVED' ? '#059669' : '#DC2626' }}>
+                        {item.status === 'APPROVED' ? '✓ Approved by ' : '✕ Rejected by '}
+                        <Text style={{ color: '#0F172A', fontWeight: '700' }}>
+                          {item.reviewer?.profile?.name || item.reviewer?.name || (item.reviewedBy ? 'Admin' : (item.status === 'APPROVED' ? 'Approved' : 'Rejected'))}
+                        </Text>
+                      </Text>
+                      {item.reviewedAt ? (
+                        <Text style={{ fontSize: 10, color: '#64748B', marginTop: 1 }}>
+                          {item.reviewedAt.slice(0, 10)}
+                        </Text>
+                      ) : null}
+                      {(item.rejectionReason || item.remarks) ? (
+                        <Text style={{ fontSize: 11, color: '#475569', fontStyle: 'italic', marginTop: 2 }}>
+                          "{item.rejectionReason || item.remarks}"
+                        </Text>
+                      ) : null}
+                    </View>
                   )}
                 </View>
               )}
