@@ -12,11 +12,42 @@ import dayjs from 'dayjs';
 
 const STATUS_OPTIONS = [
   { label: 'All', value: 'ALL', color: '#1E293B', bg: '#F1F5F9' },
+  { label: 'Due', value: 'DUE', color: '#DC2626', bg: '#FEE2E2' },
   { label: 'Schedule', value: 'SCHEDULE', color: '#6B7280', bg: '#F3F4F6' },
   { label: 'In Progress', value: 'IN_PROGRESS', color: '#125EC9', bg: '#EBF3FF' },
   { label: 'Review', value: 'REVIEW', color: '#D97706', bg: '#FFFBEB' },
   { label: 'Done', value: 'DONE', color: '#059669', bg: '#ECFDF5' },
 ];
+
+const getOverdueStatus = (item) => {
+  if (!item || item.status === 'DONE') return null;
+  const itemDate = item.date || item.turnAroundDate;
+  if (!itemDate) return null;
+
+  try {
+    const today = new Date().toISOString().split('T')[0];
+
+    if (itemDate < today) return 'OVERDUE';
+
+    if (itemDate === today && item.turnAroundTime) {
+      const parts = String(item.turnAroundTime).trim().split(' ');
+      if (parts.length === 2) {
+        const [time, period] = parts;
+        let [hours, minutes] = time.split(':').map(Number);
+        if (period.toUpperCase() === 'PM' && hours < 12) hours += 12;
+        if (period.toUpperCase() === 'AM' && hours === 12) hours = 0;
+
+        const targetDate = new Date(itemDate);
+        targetDate.setHours(hours, minutes, 0, 0);
+
+        if (new Date() > targetDate) return 'DUE';
+      }
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+};
 
 export default function ActivityScreen({ navigation }) {
   const [activities, setActivities] = useState([]);
@@ -265,7 +296,11 @@ export default function ActivityScreen({ navigation }) {
   const rangeEndStr = currentBounds.end.format('YYYY-MM-DD');
 
   const filtered = activities.filter(a => {
-    if (filterTab !== 'ALL' && a.status !== filterTab) return false;
+    if (filterTab === 'DUE') {
+      if (!getOverdueStatus(a)) return false;
+    } else if (filterTab !== 'ALL' && a.status !== filterTab) {
+      return false;
+    }
     const itemDate = a.date || a.turnAroundDate || (a.createdAt ? dayjs(a.createdAt).format('YYYY-MM-DD') : '');
     if (scopeFilter === 'TODAY') {
       return itemDate === todayStr;
@@ -484,35 +519,10 @@ export default function ActivityScreen({ navigation }) {
   const hours = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
   const minutes = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
 
-  const getOverdueStatus = (item) => {
-    if (item.status === 'DONE') return null;
-    if (!item.date) return null;
 
-    try {
-      const today = new Date().toISOString().split('T')[0];
-      const itemDate = item.date;
-
-      if (itemDate < today) return 'OVERDUE';
-
-      if (itemDate === today && item.turnAroundTime) {
-        const [time, period] = item.turnAroundTime.split(' ');
-        let [hours, minutes] = time.split(':').map(Number);
-        if (period === 'PM' && hours < 12) hours += 12;
-        if (period === 'AM' && hours === 12) hours = 0;
-
-        const targetDate = new Date(item.date);
-        targetDate.setHours(hours, minutes, 0, 0);
-
-        if (new Date() > targetDate) return 'DUE';
-      }
-      return null;
-    } catch (e) {
-      return null;
-    }
-  };
 
   const renderItem = ({ item }) => {
-    const currentStatus = STATUS_OPTIONS.find(s => s.value === item.status) || STATUS_OPTIONS[1];
+    const currentStatus = STATUS_OPTIONS.find(s => s.value === item.status) || STATUS_OPTIONS.find(s => s.value === 'SCHEDULE');
     const overdueStatus = getOverdueStatus(item);
 
     const isToday = item.date === todayStr;
@@ -1565,8 +1575,9 @@ export default function ActivityScreen({ navigation }) {
       </Modal>
     
       {/* Activity Detail Modal */}
-      <Modal visible={detailModalVisible} transparent animationType="slide">
+      <Modal visible={detailModalVisible} transparent animationType="slide" onRequestClose={() => setDetailModalVisible(false)}>
         <View style={styles.detailModalBg}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setDetailModalVisible(false)} />
           <View style={styles.detailModalCard}>
             {/* Modal Header */}
             <View style={styles.detailModalHeader}>
@@ -1601,7 +1612,7 @@ export default function ActivityScreen({ navigation }) {
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }}>
               {/* Meta Info Grid */}
               <View style={styles.detailMetaGrid}>
                 <View style={styles.detailMetaBox}>
@@ -1655,7 +1666,7 @@ export default function ActivityScreen({ navigation }) {
               <View style={styles.detailSection}>
                 <Text style={styles.detailSectionTitle}>Update Activity Status</Text>
                 <View style={styles.detailStatusGrid}>
-                  {STATUS_OPTIONS.filter(opt => opt.value !== 'ALL').map(opt => {
+                  {STATUS_OPTIONS.filter(opt => opt.value !== 'ALL' && opt.value !== 'DUE').map(opt => {
                     const isActive = selectedDetailItem?.status === opt.value;
                     return (
                       <TouchableOpacity
@@ -1723,7 +1734,7 @@ export default function ActivityScreen({ navigation }) {
       {/* Title Dropdown Picker Modal */}
       <Modal visible={showTitlePickerModal} transparent animationType="slide">
         <View style={styles.modalBg}>
-          <View style={[styles.modalContent, { maxHeight: '80%' }]}>
+          <View style={[styles.modalContent, { height: '75%', maxHeight: '85%' }]}>
             <View style={styles.modalTop}>
               <View>
                 <Text style={styles.modalTitle}>Select Job Title</Text>
@@ -1805,7 +1816,7 @@ export default function ActivityScreen({ navigation }) {
       {/* Staff Picker Modal */}
       <Modal visible={showStaffPickerModal} transparent animationType="slide">
         <View style={styles.modalBg}>
-          <View style={[styles.modalContent, { maxHeight: '75%' }]}>
+          <View style={[styles.modalContent, { height: '75%', maxHeight: '85%' }]}>
             <View style={styles.modalTop}>
               <Text style={styles.modalTitle}>Assign To Staff</Text>
               <TouchableOpacity onPress={() => setShowStaffPickerModal(false)}>
@@ -2489,7 +2500,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
-    maxHeight: '88%',
+    height: '82%',
+    maxHeight: '90%',
     padding: 18,
     paddingBottom: Platform.OS === 'ios' ? 34 : 20,
   },
