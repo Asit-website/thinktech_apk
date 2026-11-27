@@ -1070,7 +1070,7 @@ export default function ExpenseScreen() {
             <Modal visible={showModePicker} transparent animationType="fade" onRequestClose={() => setShowModePicker(false)}>
               <TouchableOpacity style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.3)' }} activeOpacity={1} onPress={() => setShowModePicker(false)}>
                 <View style={{ position: 'absolute', left: 20, right: 20, top: '35%', backgroundColor: '#fff', borderRadius: 8, padding: 12 }}>
-                  {['Car','Bike','Train','Flight','Bus','Taxi','Auto','Other'].map((opt) => (
+                  {['Car','Bike','Train','Metro','Flight','Bus','Taxi','Auto','Other'].map((opt) => (
                     <TouchableOpacity key={opt} onPress={() => {
                       if (activeModeIndex !== null) {
                         updateExpenseField(activeModeIndex, 'mode', opt);
