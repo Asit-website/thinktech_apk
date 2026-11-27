@@ -12,6 +12,7 @@ export default function OrderFormScreen() {
   const [clientName, setClientName] = useState('');
   const [phone, setPhone] = useState('');
   const [remarks, setRemarks] = useState('');
+  const [dealerName, setDealerName] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [proof, setProof] = useState(null);
   const [orderDate, setOrderDate] = useState(new Date());
@@ -329,6 +330,7 @@ export default function OrderFormScreen() {
         orderDate,
         paymentMethod,
         remarks,
+        dealerName: dealerName ? dealerName.trim() : undefined,
         items,
         proof,
         checkInLat: typeof geo.lat === 'number' ? geo.lat : undefined,
@@ -577,6 +579,17 @@ export default function OrderFormScreen() {
                 <Text numberOfLines={1} style={{ flexShrink: 1, color: '#1F2937', fontFamily: 'Inter_500Medium', fontSize: 12 }}>{proof.name}</Text>
               )}
             </View>
+          </View>
+
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', padding: 12, marginBottom: 12 }}>
+            <Text style={{ color: '#1F2937', fontFamily: 'Inter_600SemiBold', fontSize: 12, marginBottom: 8 }}>Dealer Name</Text>
+            <TextInput
+              value={dealerName}
+              onChangeText={setDealerName}
+              placeholder="Enter dealer name..."
+              placeholderTextColor="#9CA3AF"
+              style={{ backgroundColor: '#F3F4F6', borderWidth: 1, borderColor: '#E6EEFF', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, color: '#111827', outlineStyle: 'none', outlineWidth: 0, outlineColor: 'transparent' }}
+            />
           </View>
 
           <TouchableOpacity onPress={onSubmit} disabled={submitting} style={{ backgroundColor: '#125ec9', paddingVertical: 14, borderRadius: 8, alignItems: 'center', opacity: submitting ? 0.7 : 1, marginTop: 16 }}>

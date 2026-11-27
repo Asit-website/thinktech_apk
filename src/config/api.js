@@ -922,6 +922,7 @@ export async function submitOrder({
   orderDate,
   paymentMethod,
   remarks,
+  dealerName,
   items = [],
   assignedJobId,
   clientId,
@@ -947,6 +948,7 @@ export async function submitOrder({
   if (orderDate) form.append('orderDate', typeof orderDate === 'string' ? orderDate : new Date(orderDate).toISOString());
   if (paymentMethod) form.append('paymentMethod', paymentMethod);
   if (remarks) form.append('remarks', remarks);
+  if (dealerName) form.append('dealerName', String(dealerName).trim());
   if (Array.isArray(items)) form.append('items', JSON.stringify(items));
   if (assignedJobId) form.append('assignedJobId', String(assignedJobId));
   if (clientId) form.append('clientId', String(clientId));

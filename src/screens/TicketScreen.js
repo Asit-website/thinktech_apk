@@ -21,6 +21,8 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
 import { listMyTickets, createTicket, updateTicket, updateTicketStatus, listStaffForAllocation, API_BASE_URL } from '../config/api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import dayjs from 'dayjs';
+import CustomDatePicker from '../components/CustomDatePicker';
 
 const STATUS_OPTIONS = [
     { label: 'All', value: 'ALL', color: '#1E293B', bg: '#F1F5F9' },
@@ -38,6 +40,9 @@ export default function TicketScreen({ navigation, route }) {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [filterTab, setFilterTab] = useState(route?.params?.initialStatus || 'ALL');
+    const [selectedDate, setSelectedDate] = useState(dayjs());
+    const [scopeFilter, setScopeFilter] = useState('ALL'); // 'ALL' | 'TODAY' | 'DATE'
+    const [showDatePickerModal, setShowDatePickerModal] = useState(false);
 
     // Modal States
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -66,7 +71,76 @@ export default function TicketScreen({ navigation, route }) {
         fetchData();
     }, []);
 
-    const filtered = tickets.filter(t => t.status === filterTab);
+    const handleNavigateDate = (direction) => {
+        setSelectedDate(prev => direction === 'prev' ? prev.subtract(1, 'day') : prev.add(1, 'day'));
+        setScopeFilter('DATE');
+        setCurrentPage(1);
+    };
+
+    const handlePrintTicketsPdf = async () => {
+        try {
+            const token = await AsyncStorage.getItem('auth_token');
+            const baseURL = API_BASE_URL || 'http://localhost:4000';
+            const params = [];
+            if (token) params.push(`token=${encodeURIComponent(token)}`);
+
+            if (scopeFilter === 'TODAY') {
+                const todayStr = dayjs().format('YYYY-MM-DD');
+                params.push(`startDate=${todayStr}`);
+                params.push(`endDate=${todayStr}`);
+            } else if (scopeFilter === 'DATE') {
+                const dateStr = selectedDate.format('YYYY-MM-DD');
+                params.push(`startDate=${dateStr}`);
+                params.push(`endDate=${dateStr}`);
+            }
+
+            if (filterTab && filterTab !== 'ALL') {
+                params.push(`status=${encodeURIComponent(filterTab)}`);
+            }
+
+            const queryString = params.length > 0 ? `?${params.join('&')}` : '';
+            const url = `${baseURL}/tickets/report/pdf${queryString}`;
+
+            if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                window.open(url, '_blank');
+            } else {
+                await Linking.openURL(url);
+            }
+        } catch (e) {
+            console.error('Error opening tickets PDF:', e);
+            Alert.alert('Error', 'Failed to open tickets PDF');
+        }
+    };
+
+    const getTicketDateStr = (raw) => {
+        if (!raw) return '';
+        if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+            return raw.trim();
+        }
+        return dayjs(raw).format('YYYY-MM-DD');
+    };
+
+    const isTicketOnDate = (ticket, targetDate) => {
+        const raw = ticket.dueDate || ticket.date || ticket.createdAt;
+        if (!raw) return false;
+        return getTicketDateStr(raw) === targetDate.format('YYYY-MM-DD');
+    };
+
+    const dateFiltered = tickets.filter(t => {
+        if (scopeFilter === 'ALL') return true;
+        if (scopeFilter === 'TODAY') {
+            return isTicketOnDate(t, dayjs());
+        }
+        if (scopeFilter === 'DATE') {
+            return isTicketOnDate(t, selectedDate);
+        }
+        return true;
+    });
+
+    const filtered = dateFiltered.filter(t => {
+        if (filterTab === 'ALL') return true;
+        return t.status === filterTab;
+    });
     const totalPages = Math.ceil(filtered.length / itemsPerPage);
     const paginated = filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
@@ -316,6 +390,106 @@ export default function TicketScreen({ navigation, route }) {
                 </TouchableOpacity>
             </View>
 
+            {/* Date Range Filter Bar */}
+            <View style={styles.dateFilterContainer}>
+                {/* All Pill */}
+                <TouchableOpacity
+                    onPress={() => {
+                        setScopeFilter('ALL');
+                        setCurrentPage(1);
+                    }}
+                    style={[
+                        styles.todayBtn,
+                        scopeFilter === 'ALL' && styles.todayBtnActive
+                    ]}
+                >
+                    <Text style={[styles.todayBtnText, scopeFilter === 'ALL' && styles.todayBtnTextActive]}>
+                        All
+                    </Text>
+                </TouchableOpacity>
+
+                {/* Today Pill */}
+                <TouchableOpacity
+                    onPress={() => {
+                        setSelectedDate(dayjs());
+                        setScopeFilter('TODAY');
+                        setCurrentPage(1);
+                    }}
+                    style={[
+                        styles.todayBtn,
+                        scopeFilter === 'TODAY' && styles.todayBtnActive
+                    ]}
+                >
+                    <Text style={[styles.todayBtnText, scopeFilter === 'TODAY' && styles.todayBtnTextActive]}>
+                        Today
+                    </Text>
+                </TouchableOpacity>
+
+                {/* Date Range Capsule: < Period ▾ > */}
+                <View style={[
+                    styles.dateRangeCapsule,
+                    (scopeFilter === 'TODAY' || scopeFilter === 'DATE') && styles.dateRangeCapsuleActive
+                ]}>
+                    <TouchableOpacity
+                        onPress={() => handleNavigateDate('prev')}
+                        style={styles.dateNavArrowBtn}
+                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    >
+                        <Text style={styles.dateNavArrowText}>‹</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        onPress={() => setShowDatePickerModal(true)}
+                        style={styles.dateNavCenterBtn}
+                    >
+                        <Text style={[styles.dateNavText, (scopeFilter === 'TODAY' || scopeFilter === 'DATE') && styles.dateNavTextActive]} numberOfLines={1}>
+                            {scopeFilter === 'ALL' ? 'Pick Date ▾' : `${selectedDate.format('DD MMM YYYY')} ▾`}
+                        </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        onPress={() => handleNavigateDate('next')}
+                        style={styles.dateNavArrowBtn}
+                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    >
+                        <Text style={styles.dateNavArrowText}>›</Text>
+                    </TouchableOpacity>
+                </View>
+
+                {/* Calendar Picker Button */}
+                <TouchableOpacity
+                    onPress={() => setShowDatePickerModal(true)}
+                    style={[
+                        styles.calendarBtn,
+                        scopeFilter === 'DATE' && styles.calendarBtnActive
+                    ]}
+                >
+                    <Text style={{ fontSize: 16 }}>📅</Text>
+                </TouchableOpacity>
+
+                {/* Print / Export PDF Button */}
+                <TouchableOpacity
+                    onPress={handlePrintTicketsPdf}
+                    style={styles.pdfDownloadBtn}
+                >
+                    <Text style={{ fontSize: 13, marginRight: 4 }}>📄</Text>
+                    <Text style={styles.pdfDownloadBtnText}>PDF</Text>
+                </TouchableOpacity>
+            </View>
+
+            {/* Particular Date Calendar Picker Modal */}
+            <CustomDatePicker
+                visible={showDatePickerModal}
+                onClose={() => setShowDatePickerModal(false)}
+                onSelect={(date) => {
+                    setSelectedDate(dayjs(date));
+                    setScopeFilter('DATE');
+                    setCurrentPage(1);
+                    setShowDatePickerModal(false);
+                }}
+                initialDate={selectedDate.toDate()}
+            />
+
             <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -349,7 +523,7 @@ export default function TicketScreen({ navigation, route }) {
                     }
                     ListEmptyComponent={
                         <View style={styles.emptyBox}>
-                            <Text style={styles.emptyText}>No {filterTab.toLowerCase().replace('_', ' ')} tickets found</Text>
+                            <Text style={styles.emptyText}>No {filterTab === 'ALL' ? '' : filterTab.toLowerCase().replace('_', ' ')} tickets found{scopeFilter !== 'ALL' ? ` for ${scopeFilter === 'TODAY' ? 'today' : selectedDate.format('DD MMM YYYY')}` : ''}</Text>
                         </View>
                     }
                     ListFooterComponent={totalPages > 1 ? (
@@ -630,26 +804,147 @@ const styles = StyleSheet.create({
         marginTop: -4,
     },
 
-    tabBar: {
+    dateFilterContainer: {
         flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingTop: 10,
+        paddingBottom: 6,
+        gap: 8,
+        backgroundColor: '#FFFFFF',
+    },
+    todayBtn: {
+        paddingHorizontal: 12,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.05,
+        shadowRadius: 2,
+        elevation: 1,
+    },
+    todayBtnActive: {
+        backgroundColor: '#125EC9',
+        borderColor: '#125EC9',
+    },
+    todayBtnText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#475467',
+    },
+    todayBtnTextActive: {
+        color: '#FFFFFF',
+        fontWeight: '700',
+    },
+    dateRangeCapsule: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#F1F5F9',
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        height: 36,
+        paddingHorizontal: 4,
+    },
+    dateRangeCapsuleActive: {
+        backgroundColor: '#EFF6FF',
+        borderColor: '#BFDBFE',
+    },
+    dateNavArrowBtn: {
+        width: 26,
+        height: 26,
+        borderRadius: 13,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    dateNavArrowText: {
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#475467',
+        lineHeight: 20,
+    },
+    dateNavCenterBtn: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    dateNavText: {
+        fontSize: 12,
+        color: '#475467',
+        fontWeight: '500',
+    },
+    dateNavTextActive: {
+        color: '#125EC9',
+        fontWeight: '600',
+    },
+    calendarBtn: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.05,
+        shadowRadius: 2,
+        elevation: 1,
+    },
+    calendarBtnActive: {
+        backgroundColor: '#EFF6FF',
+        borderColor: '#125EC9',
+        borderWidth: 1.5,
+    },
+    pdfDownloadBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#0F3B8C',
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 8,
+        shadowColor: '#000',
+        shadowOpacity: 0.1,
+        shadowRadius: 2,
+        elevation: 2,
+    },
+    pdfDownloadBtnText: {
+        color: '#FFFFFF',
+        fontWeight: '700',
+        fontSize: 12,
+    },
+    tabBarWrapper: {
         backgroundColor: '#fff',
-        paddingVertical: 10,
-        paddingHorizontal: 8,
         borderBottomWidth: 1,
         borderBottomColor: '#F3F4F6',
-        gap: 6,
+        flexGrow: 0,
+    },
+    tabBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        gap: 8,
     },
     tab: {
-        flex: 1,
-        paddingVertical: 8,
+        paddingVertical: 7,
+        paddingHorizontal: 14,
         alignItems: 'center',
+        justifyContent: 'center',
         borderRadius: 10,
         backgroundColor: '#F9FAFB',
         borderWidth: 1,
-        borderColor: '#F3F4F6',
+        borderColor: '#E5E7EB',
     },
     activeTab: { backgroundColor: '#125EC9', borderColor: '#125EC9' },
-    tabText: { fontSize: 10, fontWeight: '800', color: '#6B7280', textTransform: 'uppercase' },
+    tabText: { fontSize: 11, fontWeight: '700', color: '#6B7280', textTransform: 'uppercase' },
     activeTabText: { color: '#fff' },
 
     list: { padding: 16 },

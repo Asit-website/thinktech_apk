@@ -17,6 +17,9 @@ import {
 } from 'react-native';
 import BottomNav from '../components/BottomNav';
 import { listMyOrders, API_BASE_URL } from '../config/api';
+import dayjs from 'dayjs';
+import CustomDatePicker from '../components/CustomDatePicker';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function OrderHistoryScreen({ navigation }) {
   const [orders, setOrders] = useState([]);
@@ -24,6 +27,9 @@ export default function OrderHistoryScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [activeTab, setActiveTab] = useState('ALL'); // 'ALL', 'UPI', 'CASH', 'CREDIT'
+  const [selectedDate, setSelectedDate] = useState(dayjs());
+  const [scopeFilter, setScopeFilter] = useState('ALL'); // 'ALL' | 'TODAY' | 'DATE'
+  const [showDatePickerModal, setShowDatePickerModal] = useState(false);
 
   const fetchOrders = async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
@@ -177,8 +183,73 @@ export default function OrderHistoryScreen({ navigation }) {
     );
   };
 
+  const handlePrintOrdersPdf = async () => {
+    try {
+      const token = await AsyncStorage.getItem('auth_token');
+      const baseURL = API_BASE_URL || 'http://localhost:4000';
+      const params = [];
+      if (token) params.push(`token=${encodeURIComponent(token)}`);
+
+      if (scopeFilter === 'TODAY') {
+        const todayStr = dayjs().format('YYYY-MM-DD');
+        params.push(`startDate=${todayStr}`);
+        params.push(`endDate=${todayStr}`);
+      } else if (scopeFilter === 'DATE') {
+        const dateStr = selectedDate.format('YYYY-MM-DD');
+        params.push(`startDate=${dateStr}`);
+        params.push(`endDate=${dateStr}`);
+      }
+
+      if (activeTab && activeTab !== 'ALL') {
+        params.push(`paymentMethod=${encodeURIComponent(activeTab)}`);
+      }
+
+      const queryString = params.length > 0 ? `?${params.join('&')}` : '';
+      const url = `${baseURL}/sales/orders/report/pdf${queryString}`;
+
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.open(url, '_blank');
+      } else {
+        await Linking.openURL(url);
+      }
+    } catch (e) {
+      console.error('Error opening orders PDF:', e);
+      Alert.alert('Error', 'Failed to open orders PDF report');
+    }
+  };
+
+  const handleNavigateDate = (direction) => {
+    setSelectedDate(prev => direction === 'prev' ? prev.subtract(1, 'day') : prev.add(1, 'day'));
+    setScopeFilter('DATE');
+  };
+
+  const getOrderDateStr = (raw) => {
+    if (!raw) return '';
+    if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+      return raw.trim();
+    }
+    return dayjs(raw).format('YYYY-MM-DD');
+  };
+
+  const isOrderOnDate = (order, targetDate) => {
+    const raw = order.orderDate || order.createdAt;
+    if (!raw) return false;
+    return getOrderDateStr(raw) === targetDate.format('YYYY-MM-DD');
+  };
+
+  const dateFilteredOrders = orders.filter(order => {
+    if (scopeFilter === 'ALL') return true;
+    if (scopeFilter === 'TODAY') {
+      return isOrderOnDate(order, dayjs());
+    }
+    if (scopeFilter === 'DATE') {
+      return isOrderOnDate(order, selectedDate);
+    }
+    return true;
+  });
+
   // Filter Logic
-  const filteredOrders = orders.filter((o) => {
+  const filteredOrders = dateFilteredOrders.filter((o) => {
     if (activeTab === 'ALL') return true;
     const m = String(o.paymentMethod || '').toUpperCase();
     if (activeTab === 'CASH') return m.includes('CASH');
@@ -188,7 +259,7 @@ export default function OrderHistoryScreen({ navigation }) {
   });
 
   const countOrders = (tab) => {
-    return orders.filter((o) => {
+    return dateFilteredOrders.filter((o) => {
       if (tab === 'ALL') return true;
       const m = String(o.paymentMethod || '').toUpperCase();
       if (tab === 'CASH') return m.includes('CASH');
@@ -211,6 +282,93 @@ export default function OrderHistoryScreen({ navigation }) {
             style={styles.backArrowIcon}
           />
           <Text style={styles.headerTitle}>Order History</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Date Filter Bar */}
+      <View style={styles.dateFilterContainer}>
+        {/* All Pill */}
+        <TouchableOpacity
+          onPress={() => setScopeFilter('ALL')}
+          style={[
+            styles.todayBtn,
+            scopeFilter === 'ALL' && styles.todayBtnActive
+          ]}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.todayBtnText, scopeFilter === 'ALL' && styles.todayBtnTextActive]}>
+            All
+          </Text>
+        </TouchableOpacity>
+
+        {/* Today Pill */}
+        <TouchableOpacity
+          onPress={() => {
+            setSelectedDate(dayjs());
+            setScopeFilter('TODAY');
+          }}
+          style={[
+            styles.todayBtn,
+            scopeFilter === 'TODAY' && styles.todayBtnActive
+          ]}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.todayBtnText, scopeFilter === 'TODAY' && styles.todayBtnTextActive]}>
+            Today
+          </Text>
+        </TouchableOpacity>
+
+        {/* Date Range Capsule: < Date ▾ > */}
+        <View style={[
+          styles.dateRangeCapsule,
+          (scopeFilter === 'TODAY' || scopeFilter === 'DATE') && styles.dateRangeCapsuleActive
+        ]}>
+          <TouchableOpacity
+            onPress={() => handleNavigateDate('prev')}
+            style={styles.dateNavArrowBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={styles.dateNavArrowText}>‹</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setShowDatePickerModal(true)}
+            style={styles.dateNavCenterBtn}
+          >
+            <Text style={[styles.dateNavText, (scopeFilter === 'TODAY' || scopeFilter === 'DATE') && styles.dateNavTextActive]} numberOfLines={1}>
+              {scopeFilter === 'ALL' ? 'Pick Date ▾' : `${selectedDate.format('DD MMM YYYY')} ▾`}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => handleNavigateDate('next')}
+            style={styles.dateNavArrowBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={styles.dateNavArrowText}>›</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Calendar Picker Button */}
+        <TouchableOpacity
+          onPress={() => setShowDatePickerModal(true)}
+          style={[
+            styles.calendarBtn,
+            scopeFilter === 'DATE' && styles.calendarBtnActive
+          ]}
+          activeOpacity={0.8}
+        >
+          <Text style={{ fontSize: 16 }}>📅</Text>
+        </TouchableOpacity>
+
+        {/* Print / Export PDF Button */}
+        <TouchableOpacity
+          onPress={handlePrintOrdersPdf}
+          style={styles.pdfDownloadBtn}
+          activeOpacity={0.8}
+        >
+          <Text style={{ fontSize: 13, marginRight: 4 }}>📄</Text>
+          <Text style={styles.pdfDownloadBtnText}>PDF</Text>
         </TouchableOpacity>
       </View>
 
@@ -449,6 +607,18 @@ export default function OrderHistoryScreen({ navigation }) {
       )}
 
 
+      {/* Particular Date Calendar Picker Modal */}
+      <CustomDatePicker
+        visible={showDatePickerModal}
+        onClose={() => setShowDatePickerModal(false)}
+        onSelect={(date) => {
+          setSelectedDate(dayjs(date));
+          setScopeFilter('DATE');
+          setShowDatePickerModal(false);
+        }}
+        initialDate={selectedDate.toDate()}
+      />
+
       {/* Floating Add Order Button */}
       <TouchableOpacity
         style={styles.fabBtn}
@@ -532,8 +702,122 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 4,
     marginHorizontal: 16,
-    marginTop: 14,
+    marginTop: 8,
     marginBottom: 4,
+  },
+  dateFilterContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 4,
+    gap: 8,
+  },
+  todayBtn: {
+    paddingHorizontal: 12,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  todayBtnActive: {
+    backgroundColor: '#125EC9',
+    borderColor: '#125EC9',
+  },
+  todayBtnText: {
+    fontSize: 12,
+    fontFamily: 'Inter_600SemiBold',
+    color: '#475467',
+  },
+  todayBtnTextActive: {
+    color: '#FFFFFF',
+  },
+  dateRangeCapsule: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    height: 36,
+    paddingHorizontal: 4,
+  },
+  dateRangeCapsuleActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  dateNavArrowBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateNavArrowText: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#475467',
+    lineHeight: 20,
+  },
+  dateNavCenterBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateNavText: {
+    fontSize: 12,
+    color: '#475467',
+    fontFamily: 'Inter_500Medium',
+  },
+  dateNavTextActive: {
+    color: '#125EC9',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  calendarBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  calendarBtnActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#125EC9',
+    borderWidth: 1.5,
+  },
+  pdfDownloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0F3B8C',
+    paddingHorizontal: 10,
+    height: 36,
+    borderRadius: 18,
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  pdfDownloadBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 12,
   },
   tabButton: {
     flex: 1,

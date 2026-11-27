@@ -17,6 +17,9 @@ import {
 } from 'react-native';
 import BottomNav from '../components/BottomNav';
 import { listMyVisits, API_BASE_URL } from '../config/api';
+import dayjs from 'dayjs';
+import CustomDatePicker from '../components/CustomDatePicker';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function VisitHistoryScreen({ navigation }) {
   const [visits, setVisits] = useState([]);
@@ -24,6 +27,9 @@ export default function VisitHistoryScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [selectedVisit, setSelectedVisit] = useState(null);
   const [activeTab, setActiveTab] = useState('ALL'); // 'ALL', 'VERIFIED', 'PENDING'
+  const [selectedDate, setSelectedDate] = useState(dayjs());
+  const [scopeFilter, setScopeFilter] = useState('ALL'); // 'ALL' | 'TODAY' | 'DATE'
+  const [showDatePickerModal, setShowDatePickerModal] = useState(false);
 
   const fetchVisits = async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
@@ -188,7 +194,74 @@ export default function VisitHistoryScreen({ navigation }) {
     );
   };
 
-  const filteredVisits = visits.filter(visit => {
+  const handlePrintVisitsPdf = async () => {
+    try {
+      const token = await AsyncStorage.getItem('auth_token');
+      const baseURL = API_BASE_URL || 'http://localhost:4000';
+      const params = [];
+      if (token) params.push(`token=${encodeURIComponent(token)}`);
+
+      if (scopeFilter === 'TODAY') {
+        const todayStr = dayjs().format('YYYY-MM-DD');
+        params.push(`startDate=${todayStr}`);
+        params.push(`endDate=${todayStr}`);
+      } else if (scopeFilter === 'DATE') {
+        const dateStr = selectedDate.format('YYYY-MM-DD');
+        params.push(`startDate=${dateStr}`);
+        params.push(`endDate=${dateStr}`);
+      }
+
+      if (activeTab === 'VERIFIED') {
+        params.push('verified=true');
+      } else if (activeTab === 'PENDING') {
+        params.push('verified=false');
+      }
+
+      const queryString = params.length > 0 ? `?${params.join('&')}` : '';
+      const url = `${baseURL}/sales/visits/report/pdf${queryString}`;
+
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.open(url, '_blank');
+      } else {
+        await Linking.openURL(url);
+      }
+    } catch (e) {
+      console.error('Error opening visits PDF:', e);
+      Alert.alert('Error', 'Failed to open visits PDF report');
+    }
+  };
+
+  const handleNavigateDate = (direction) => {
+    setSelectedDate(prev => direction === 'prev' ? prev.subtract(1, 'day') : prev.add(1, 'day'));
+    setScopeFilter('DATE');
+  };
+
+  const getVisitDateStr = (raw) => {
+    if (!raw) return '';
+    if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+      return raw.trim();
+    }
+    return dayjs(raw).format('YYYY-MM-DD');
+  };
+
+  const isVisitOnDate = (visit, targetDate) => {
+    const raw = visit.visitDate || visit.createdAt;
+    if (!raw) return false;
+    return getVisitDateStr(raw) === targetDate.format('YYYY-MM-DD');
+  };
+
+  const dateFilteredVisits = visits.filter(visit => {
+    if (scopeFilter === 'ALL') return true;
+    if (scopeFilter === 'TODAY') {
+      return isVisitOnDate(visit, dayjs());
+    }
+    if (scopeFilter === 'DATE') {
+      return isVisitOnDate(visit, selectedDate);
+    }
+    return true;
+  });
+
+  const filteredVisits = dateFilteredVisits.filter(visit => {
     const isVerified = visit.verified === true || visit.verified === 1 || String(visit.verified) === 'true';
     if (activeTab === 'VERIFIED') return isVerified;
     if (activeTab === 'PENDING') return !isVerified;
@@ -210,6 +283,93 @@ export default function VisitHistoryScreen({ navigation }) {
         </TouchableOpacity>
       </View>
 
+      {/* Date Filter Bar */}
+      <View style={styles.dateFilterContainer}>
+        {/* All Pill */}
+        <TouchableOpacity
+          onPress={() => setScopeFilter('ALL')}
+          style={[
+            styles.todayBtn,
+            scopeFilter === 'ALL' && styles.todayBtnActive
+          ]}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.todayBtnText, scopeFilter === 'ALL' && styles.todayBtnTextActive]}>
+            All
+          </Text>
+        </TouchableOpacity>
+
+        {/* Today Pill */}
+        <TouchableOpacity
+          onPress={() => {
+            setSelectedDate(dayjs());
+            setScopeFilter('TODAY');
+          }}
+          style={[
+            styles.todayBtn,
+            scopeFilter === 'TODAY' && styles.todayBtnActive
+          ]}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.todayBtnText, scopeFilter === 'TODAY' && styles.todayBtnTextActive]}>
+            Today
+          </Text>
+        </TouchableOpacity>
+
+        {/* Date Range Capsule: < Date ▾ > */}
+        <View style={[
+          styles.dateRangeCapsule,
+          (scopeFilter === 'TODAY' || scopeFilter === 'DATE') && styles.dateRangeCapsuleActive
+        ]}>
+          <TouchableOpacity
+            onPress={() => handleNavigateDate('prev')}
+            style={styles.dateNavArrowBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={styles.dateNavArrowText}>‹</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setShowDatePickerModal(true)}
+            style={styles.dateNavCenterBtn}
+          >
+            <Text style={[styles.dateNavText, (scopeFilter === 'TODAY' || scopeFilter === 'DATE') && styles.dateNavTextActive]} numberOfLines={1}>
+              {scopeFilter === 'ALL' ? 'Pick Date ▾' : `${selectedDate.format('DD MMM YYYY')} ▾`}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => handleNavigateDate('next')}
+            style={styles.dateNavArrowBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={styles.dateNavArrowText}>›</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Calendar Picker Button */}
+        <TouchableOpacity
+          onPress={() => setShowDatePickerModal(true)}
+          style={[
+            styles.calendarBtn,
+            scopeFilter === 'DATE' && styles.calendarBtnActive
+          ]}
+          activeOpacity={0.8}
+        >
+          <Text style={{ fontSize: 16 }}>📅</Text>
+        </TouchableOpacity>
+
+        {/* Print / Export PDF Button */}
+        <TouchableOpacity
+          onPress={handlePrintVisitsPdf}
+          style={styles.pdfDownloadBtn}
+          activeOpacity={0.8}
+        >
+          <Text style={{ fontSize: 13, marginRight: 4 }}>📄</Text>
+          <Text style={styles.pdfDownloadBtnText}>PDF</Text>
+        </TouchableOpacity>
+      </View>
+
       <View style={styles.tabContainer}>
         <TouchableOpacity
           style={[styles.tabButton, activeTab === 'ALL' && styles.tabButtonActive]}
@@ -217,7 +377,7 @@ export default function VisitHistoryScreen({ navigation }) {
           activeOpacity={0.8}
         >
           <Text style={[styles.tabText, activeTab === 'ALL' && styles.tabTextActive]}>
-            All ({visits.length})
+            All ({dateFilteredVisits.length})
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -226,7 +386,7 @@ export default function VisitHistoryScreen({ navigation }) {
           activeOpacity={0.8}
         >
           <Text style={[styles.tabText, activeTab === 'VERIFIED' && styles.tabTextActive]}>
-            Verified ({visits.filter(v => v.verified === true || v.verified === 1 || String(v.verified) === 'true').length})
+            Verified ({dateFilteredVisits.filter(v => v.verified === true || v.verified === 1 || String(v.verified) === 'true').length})
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -235,7 +395,7 @@ export default function VisitHistoryScreen({ navigation }) {
           activeOpacity={0.8}
         >
           <Text style={[styles.tabText, activeTab === 'PENDING' && styles.tabTextActive]}>
-            Unverified ({visits.filter(v => !(v.verified === true || v.verified === 1 || String(v.verified) === 'true')).length})
+            Unverified ({dateFilteredVisits.filter(v => !(v.verified === true || v.verified === 1 || String(v.verified) === 'true')).length})
           </Text>
         </TouchableOpacity>
       </View>
@@ -263,14 +423,18 @@ export default function VisitHistoryScreen({ navigation }) {
                 style={styles.emptyIcon}
               />
               <Text style={styles.emptyText}>
-                {activeTab === 'ALL'
+                {scopeFilter !== 'ALL'
+                  ? `No visits on ${scopeFilter === 'TODAY' ? 'Today' : selectedDate.format('DD MMM YYYY')}`
+                  : activeTab === 'ALL'
                   ? 'No visit history found'
                   : activeTab === 'VERIFIED'
                   ? 'No verified visits found'
                   : 'No unverified visits found'}
               </Text>
               <Text style={styles.emptySubText}>
-                Visits submitted using the Visit Form will show up here.
+                {scopeFilter !== 'ALL'
+                  ? 'Try selecting a different date or tap "All" to view all visits.'
+                  : 'Visits submitted using the Visit Form will show up here.'}
               </Text>
             </View>
           ) : (
@@ -428,6 +592,18 @@ export default function VisitHistoryScreen({ navigation }) {
       </Modal>
 
 
+      {/* Particular Date Calendar Picker Modal */}
+      <CustomDatePicker
+        visible={showDatePickerModal}
+        onClose={() => setShowDatePickerModal(false)}
+        onSelect={(date) => {
+          setSelectedDate(dayjs(date));
+          setScopeFilter('DATE');
+          setShowDatePickerModal(false);
+        }}
+        initialDate={selectedDate.toDate()}
+      />
+
       {/* Floating Add Visit Button */}
       <TouchableOpacity
         style={styles.fabBtn}
@@ -477,8 +653,122 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 4,
     marginHorizontal: 16,
-    marginTop: 14,
+    marginTop: 8,
     marginBottom: 4,
+  },
+  dateFilterContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 4,
+    gap: 8,
+  },
+  todayBtn: {
+    paddingHorizontal: 12,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  todayBtnActive: {
+    backgroundColor: '#125EC9',
+    borderColor: '#125EC9',
+  },
+  todayBtnText: {
+    fontSize: 12,
+    fontFamily: 'Inter_600SemiBold',
+    color: '#475467',
+  },
+  todayBtnTextActive: {
+    color: '#FFFFFF',
+  },
+  dateRangeCapsule: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    height: 36,
+    paddingHorizontal: 4,
+  },
+  dateRangeCapsuleActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  dateNavArrowBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateNavArrowText: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#475467',
+    lineHeight: 20,
+  },
+  dateNavCenterBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateNavText: {
+    fontSize: 12,
+    color: '#475467',
+    fontFamily: 'Inter_500Medium',
+  },
+  dateNavTextActive: {
+    color: '#125EC9',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  calendarBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  calendarBtnActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#125EC9',
+    borderWidth: 1.5,
+  },
+  pdfDownloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0F3B8C',
+    paddingHorizontal: 10,
+    height: 36,
+    borderRadius: 18,
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  pdfDownloadBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 12,
   },
   tabButton: {
     flex: 1,

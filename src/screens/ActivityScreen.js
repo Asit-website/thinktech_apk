@@ -5,6 +5,7 @@ import {
   KeyboardAvoidingView, Platform, Pressable, Linking
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import CustomDatePicker from '../components/CustomDatePicker';
 import { API_BASE_URL, listMyActivities, createActivity, updateActivity, updateActivityStatus, listAllStaff, transferActivity, listActivityTitles, createActivityTitle, createBulkActivities } from '../config/api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { notifySuccess, notifyError } from '../utils/notify';
@@ -70,6 +71,8 @@ export default function ActivityScreen({ navigation }) {
   const [rangeModalVisible, setRangeModalVisible] = useState(false);
   const [showCustomStartPicker, setShowCustomStartPicker] = useState(false);
   const [showCustomEndPicker, setShowCustomEndPicker] = useState(false);
+  const [selectedDate, setSelectedDate] = useState(dayjs());
+  const [showDatePickerModal, setShowDatePickerModal] = useState(false);
 
   // Custom Picker States
   const [selHour, setSelHour] = useState('12');
@@ -205,6 +208,9 @@ export default function ActivityScreen({ navigation }) {
   };
 
     const getRangeBounds = () => {
+    if (scopeFilter === 'DATE') {
+      return { start: selectedDate, end: selectedDate, label: selectedDate.format('DD MMM YYYY') };
+    }
     if (rangeMode === 'WEEK') {
       const s = rangeAnchorDate.startOf('week');
       const e = s.add(6, 'day');
@@ -241,6 +247,10 @@ export default function ActivityScreen({ navigation }) {
         const todayStr = dayjs().format('YYYY-MM-DD');
         params.push(`startDate=${todayStr}`);
         params.push(`endDate=${todayStr}`);
+      } else if (scopeFilter === 'DATE') {
+        const dateStr = selectedDate.format('YYYY-MM-DD');
+        params.push(`startDate=${dateStr}`);
+        params.push(`endDate=${dateStr}`);
       } else if (scopeFilter === 'RANGE') {
         const bounds = getRangeBounds();
         params.push(`startDate=${bounds.start.format('YYYY-MM-DD')}`);
@@ -266,8 +276,12 @@ export default function ActivityScreen({ navigation }) {
   };
 
   const handleNavigatePeriod = (direction) => {
-    setScopeFilter('RANGE');
     setCurrentPage(1);
+    if (scopeFilter === 'DATE') {
+      setSelectedDate(prev => direction === 'prev' ? prev.subtract(1, 'day') : prev.add(1, 'day'));
+      return;
+    }
+    setScopeFilter('RANGE');
     if (rangeMode === 'WEEK') {
       setRangeAnchorDate(prev => direction === 'prev' ? prev.subtract(7, 'day') : prev.add(7, 'day'));
     } else if (rangeMode === 'MONTH') {
@@ -304,6 +318,9 @@ export default function ActivityScreen({ navigation }) {
     const itemDate = a.date || a.turnAroundDate || (a.createdAt ? dayjs(a.createdAt).format('YYYY-MM-DD') : '');
     if (scopeFilter === 'TODAY') {
       return itemDate === todayStr;
+    }
+    if (scopeFilter === 'DATE') {
+      return itemDate === selectedDate.format('YYYY-MM-DD');
     }
     if (scopeFilter === 'RANGE') {
       return itemDate >= rangeStartStr && itemDate <= rangeEndStr;
@@ -625,7 +642,7 @@ export default function ActivityScreen({ navigation }) {
         {/* Date Range Capsule: < Period ▾ > */}
         <View style={[
           styles.dateRangeCapsule,
-          scopeFilter === 'RANGE' && styles.dateRangeCapsuleActive
+          (scopeFilter === 'RANGE' || scopeFilter === 'DATE') && styles.dateRangeCapsuleActive
         ]}>
           <TouchableOpacity
             onPress={() => handleNavigatePeriod('prev')}
@@ -639,7 +656,7 @@ export default function ActivityScreen({ navigation }) {
             onPress={() => setRangeModalVisible(true)}
             style={styles.dateNavCenterBtn}
           >
-            <Text style={[styles.dateNavText, scopeFilter === 'RANGE' && styles.dateNavTextActive]} numberOfLines={1}>
+            <Text style={[styles.dateNavText, (scopeFilter === 'RANGE' || scopeFilter === 'DATE') && styles.dateNavTextActive]} numberOfLines={1}>
               {currentBounds.label} ▾
             </Text>
           </TouchableOpacity>
@@ -652,6 +669,17 @@ export default function ActivityScreen({ navigation }) {
             <Text style={styles.dateNavArrowText}>›</Text>
           </TouchableOpacity>
         </View>
+
+        {/* Calendar Picker Button */}
+        <TouchableOpacity
+          onPress={() => setShowDatePickerModal(true)}
+          style={[
+            styles.calendarBtn,
+            scopeFilter === 'DATE' && styles.calendarBtnActive
+          ]}
+        >
+          <Text style={{ fontSize: 16 }}>📅</Text>
+        </TouchableOpacity>
 
         {/* Print / Export PDF Button */}
         <TouchableOpacity
@@ -685,6 +713,30 @@ export default function ActivityScreen({ navigation }) {
             </View>
 
             <View style={{ gap: 8 }}>
+              {/* Option: Pick Particular Date */}
+              <TouchableOpacity
+                style={[styles.rangeOptionItem, scopeFilter === 'DATE' && styles.rangeOptionItemActive]}
+                onPress={() => {
+                  setRangeModalVisible(false);
+                  setTimeout(() => setShowDatePickerModal(true), 250);
+                }}
+              >
+                <Text style={{ fontSize: 18 }}>📅</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.rangeOptionTitle, scopeFilter === 'DATE' && styles.rangeOptionTitleActive]}>
+                    Particular Date (Calendar Picker)
+                  </Text>
+                  <Text style={styles.rangeOptionSub}>
+                    {scopeFilter === 'DATE' ? `Selected: ${selectedDate.format('DD MMMM YYYY')}` : 'Pick any specific day from calendar'}
+                  </Text>
+                </View>
+                {scopeFilter === 'DATE' ? (
+                  <Text style={{ color: '#125EC9', fontWeight: '700' }}>✓</Text>
+                ) : (
+                  <Text style={{ color: '#125EC9', fontSize: 12, fontWeight: '600' }}>Pick 📅</Text>
+                )}
+              </TouchableOpacity>
+
               {/* Option: This Month */}
               <TouchableOpacity
                 style={[styles.rangeOptionItem, rangeMode === 'MONTH' && styles.rangeOptionItemActive]}
@@ -796,6 +848,19 @@ export default function ActivityScreen({ navigation }) {
           </Pressable>
         </Pressable>
       </Modal>
+
+      {/* Particular Date Calendar Picker Modal */}
+      <CustomDatePicker
+        visible={showDatePickerModal}
+        onClose={() => setShowDatePickerModal(false)}
+        onSelect={(date) => {
+          setSelectedDate(dayjs(date));
+          setScopeFilter('DATE');
+          setCurrentPage(1);
+          setShowDatePickerModal(false);
+        }}
+        initialDate={selectedDate.toDate()}
+      />
 
       <ScrollView
         horizontal
@@ -2676,6 +2741,26 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#64748B',
     marginTop: 2,
+  },
+  calendarBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  calendarBtnActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#125EC9',
+    borderWidth: 1.5,
   },
   dateFilterContainer: {
     flexDirection: 'row',

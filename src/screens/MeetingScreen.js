@@ -5,8 +5,10 @@ import {
   ScrollView, Platform, Alert, Linking, RefreshControl, KeyboardAvoidingView
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { listMyMeetings, createMeeting, updateMeeting, listAllStaff, updateMeetingStatus } from '../config/api';
+import { listMyMeetings, createMeeting, updateMeeting, listAllStaff, updateMeetingStatus, API_BASE_URL } from '../config/api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import dayjs from 'dayjs';
+import CustomDatePicker from '../components/CustomDatePicker';
 import { notifySuccess, notifyError, notifyInfo } from '../utils/notify';
 
 const MEETING_STATUS_TABS = [
@@ -28,6 +30,9 @@ export default function MeetingScreen({ navigation, route }) {
   const [submitting, setSubmitting] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(3);
   const [filterTab, setFilterTab] = useState('ALL');
+  const [selectedDate, setSelectedDate] = useState(dayjs());
+  const [scopeFilter, setScopeFilter] = useState('ALL'); // 'ALL' | 'TODAY' | 'DATE'
+  const [showDatePickerModal, setShowDatePickerModal] = useState(false);
 
   // Form State
   const [title, setTitle] = useState('');
@@ -82,7 +87,74 @@ export default function MeetingScreen({ navigation, route }) {
     }
   }, [route.params?.initialStatus]);
 
-  const filtered = meetings.filter(m => {
+  const handleNavigateDate = (direction) => {
+    setSelectedDate(prev => direction === 'prev' ? prev.subtract(1, 'day') : prev.add(1, 'day'));
+    setScopeFilter('DATE');
+    setCurrentPage(1);
+  };
+
+  const handlePrintMeetingsPdf = async () => {
+    try {
+      const token = await AsyncStorage.getItem('auth_token');
+      const baseURL = API_BASE_URL || 'http://localhost:4000';
+      const params = [];
+      if (token) params.push(`token=${encodeURIComponent(token)}`);
+
+      if (scopeFilter === 'TODAY') {
+        const todayStr = dayjs().format('YYYY-MM-DD');
+        params.push(`startDate=${todayStr}`);
+        params.push(`endDate=${todayStr}`);
+      } else if (scopeFilter === 'DATE') {
+        const dateStr = selectedDate.format('YYYY-MM-DD');
+        params.push(`startDate=${dateStr}`);
+        params.push(`endDate=${dateStr}`);
+      }
+
+      if (filterTab && filterTab !== 'ALL') {
+        params.push(`status=${encodeURIComponent(filterTab)}`);
+      }
+
+      const queryString = params.length > 0 ? `?${params.join('&')}` : '';
+      const url = `${baseURL}/meetings/report/pdf${queryString}`;
+
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.open(url, '_blank');
+      } else {
+        await Linking.openURL(url);
+      }
+    } catch (e) {
+      console.error('Error opening meetings PDF:', e);
+      notifyError('Failed to open meetings PDF');
+    }
+  };
+
+  const getMeetingDateStr = (raw) => {
+    if (!raw) return '';
+    if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+      return raw.trim();
+    }
+    return dayjs(raw).format('YYYY-MM-DD');
+  };
+
+  const isMeetingOnDate = (meeting, targetDate) => {
+    const raw = meeting.scheduledAt || meeting.date || meeting.createdAt;
+    if (!raw) return false;
+    return getMeetingDateStr(raw) === targetDate.format('YYYY-MM-DD');
+  };
+
+  const dateFiltered = meetings.filter(m => {
+    if (scopeFilter === 'ALL') return true;
+    if (scopeFilter === 'TODAY') {
+      return isMeetingOnDate(m, dayjs());
+    }
+    if (scopeFilter === 'DATE') {
+      return isMeetingOnDate(m, selectedDate);
+    }
+    return true;
+  });
+
+  const filtered = dateFiltered.filter(m => {
+    if (filterTab === 'ALL') return true;
     if (filterTab === 'SCHEDULE') return m.status === 'SCHEDULE' || !m.status;
     return m.status === filterTab;
   });
@@ -338,6 +410,106 @@ export default function MeetingScreen({ navigation, route }) {
         </TouchableOpacity>
       </View>
 
+      {/* Date Range Filter Bar */}
+      <View style={styles.dateFilterContainer}>
+        {/* All Pill */}
+        <TouchableOpacity
+          onPress={() => {
+            setScopeFilter('ALL');
+            setCurrentPage(1);
+          }}
+          style={[
+            styles.todayBtn,
+            scopeFilter === 'ALL' && styles.todayBtnActive
+          ]}
+        >
+          <Text style={[styles.todayBtnText, scopeFilter === 'ALL' && styles.todayBtnTextActive]}>
+            All
+          </Text>
+        </TouchableOpacity>
+
+        {/* Today Pill */}
+        <TouchableOpacity
+          onPress={() => {
+            setSelectedDate(dayjs());
+            setScopeFilter('TODAY');
+            setCurrentPage(1);
+          }}
+          style={[
+            styles.todayBtn,
+            scopeFilter === 'TODAY' && styles.todayBtnActive
+          ]}
+        >
+          <Text style={[styles.todayBtnText, scopeFilter === 'TODAY' && styles.todayBtnTextActive]}>
+            Today
+          </Text>
+        </TouchableOpacity>
+
+        {/* Date Range Capsule: < Period ▾ > */}
+        <View style={[
+          styles.dateRangeCapsule,
+          (scopeFilter === 'TODAY' || scopeFilter === 'DATE') && styles.dateRangeCapsuleActive
+        ]}>
+          <TouchableOpacity
+            onPress={() => handleNavigateDate('prev')}
+            style={styles.dateNavArrowBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={styles.dateNavArrowText}>‹</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setShowDatePickerModal(true)}
+            style={styles.dateNavCenterBtn}
+          >
+            <Text style={[styles.dateNavText, (scopeFilter === 'TODAY' || scopeFilter === 'DATE') && styles.dateNavTextActive]} numberOfLines={1}>
+              {scopeFilter === 'ALL' ? 'Pick Date ▾' : `${selectedDate.format('DD MMM YYYY')} ▾`}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => handleNavigateDate('next')}
+            style={styles.dateNavArrowBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={styles.dateNavArrowText}>›</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Calendar Picker Button */}
+        <TouchableOpacity
+          onPress={() => setShowDatePickerModal(true)}
+          style={[
+            styles.calendarBtn,
+            scopeFilter === 'DATE' && styles.calendarBtnActive
+          ]}
+        >
+          <Text style={{ fontSize: 16 }}>📅</Text>
+        </TouchableOpacity>
+
+        {/* Print / Export PDF Button */}
+        <TouchableOpacity
+          onPress={handlePrintMeetingsPdf}
+          style={styles.pdfDownloadBtn}
+        >
+          <Text style={{ fontSize: 13, marginRight: 4 }}>📄</Text>
+          <Text style={styles.pdfDownloadBtnText}>PDF</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Particular Date Calendar Picker Modal */}
+      <CustomDatePicker
+        visible={showDatePickerModal}
+        onClose={() => setShowDatePickerModal(false)}
+        onSelect={(date) => {
+          setSelectedDate(dayjs(date));
+          setScopeFilter('DATE');
+          setCurrentPage(1);
+          setShowDatePickerModal(false);
+        }}
+        initialDate={selectedDate.toDate()}
+      />
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -371,7 +543,7 @@ export default function MeetingScreen({ navigation, route }) {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           ListEmptyComponent={
             <View style={styles.emptyWrap}>
-              <Text style={styles.emptyText}>No {filterTab.toLowerCase().replace('_', ' ')} meetings found</Text>
+              <Text style={styles.emptyText}>No {filterTab === 'ALL' ? '' : filterTab.toLowerCase().replace('_', ' ')} meetings found{scopeFilter !== 'ALL' ? ` for ${scopeFilter === 'TODAY' ? 'today' : selectedDate.format('DD MMM YYYY')}` : ''}</Text>
             </View>
           }
           ListFooterComponent={totalPages > 1 ? (
@@ -908,6 +1080,122 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
     color: '#DC2626',
   },
+  dateFilterContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 6,
+    gap: 8,
+    backgroundColor: '#FFFFFF',
+  },
+  todayBtn: {
+    paddingHorizontal: 12,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  todayBtnActive: {
+    backgroundColor: '#125EC9',
+    borderColor: '#125EC9',
+  },
+  todayBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475467',
+  },
+  todayBtnTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  dateRangeCapsule: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    height: 36,
+    paddingHorizontal: 4,
+  },
+  dateRangeCapsuleActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  dateNavArrowBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateNavArrowText: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#475467',
+    lineHeight: 20,
+  },
+  dateNavCenterBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateNavText: {
+    fontSize: 12,
+    color: '#475467',
+    fontWeight: '500',
+  },
+  dateNavTextActive: {
+    color: '#125EC9',
+    fontWeight: '600',
+  },
+  calendarBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  calendarBtnActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#125EC9',
+    borderWidth: 1.5,
+  },
+  pdfDownloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0F3B8C',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  pdfDownloadBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 12,
+  },
   tabBarWrapper: {
     backgroundColor: '#fff',
     borderBottomWidth: 1,
@@ -917,13 +1205,13 @@ const styles = StyleSheet.create({
   tabBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     gap: 8,
   },
   tab: {
     paddingVertical: 7,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,

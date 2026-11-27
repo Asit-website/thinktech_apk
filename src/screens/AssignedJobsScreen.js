@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
+  Linking,
   Text,
   TouchableOpacity,
   ScrollView,
@@ -17,7 +18,7 @@ import {
 import { useNavigation, useRoute } from '@react-navigation/native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { listMyAssignedJobs, listMyClients, createSelfAssignedJob, updateSelfAssignedJob, getPlacesAutocomplete, getPlaceDetails } from '../config/api';
+import { API_BASE_URL, listMyAssignedJobs, listMyClients, createSelfAssignedJob, updateSelfAssignedJob, getPlacesAutocomplete, getPlaceDetails } from '../config/api';
 import { notifySuccess, notifyError } from '../utils/notify';
 
 const GOOGLE_MAPS_API_KEY = 'AIzaSyBukqAGI9NioKWUOgzVs0vXrBOg9DnbwLo';
@@ -112,6 +113,27 @@ export default function AssignedJobsScreen() {
     loadClients();
     load();
   }, [load]);
+
+  const handlePrintAssignedJobsPdf = async () => {
+    try {
+      const token = await AsyncStorage.getItem('auth_token');
+      const baseURL = API_BASE_URL || 'http://localhost:4000';
+      const params = [];
+      if (token) params.push(`token=${encodeURIComponent(token)}`);
+
+      const queryString = params.length > 0 ? `?${params.join('&')}` : '';
+      const url = `${baseURL}/sales/assigned-jobs/report/pdf${queryString}`;
+
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.open(url, '_blank');
+      } else {
+        await Linking.openURL(url);
+      }
+    } catch (e) {
+      console.error('Error opening assigned jobs PDF:', e);
+      notifyError('Failed to open assigned jobs PDF');
+    }
+  };
 
   const openAssignModal = () => {
     setEditingJobId(null);
@@ -260,9 +282,15 @@ export default function AssignedJobsScreen() {
           <Image source={require('../assets/arrow.png')} style={{ width: 18, height: 12, marginRight: 8, tintColor: '#125EC9' }} />
           <Text style={{ fontSize: 18, color: '#1E293B', fontFamily: 'Inter_600SemiBold', fontWeight: '700' }}>Assigned Jobs</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={openAssignModal} style={styles.headerActionBtn}>
-          <Text style={styles.headerActionText}>+ Assign Job</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity onPress={handlePrintAssignedJobsPdf} style={styles.pdfDownloadBtn}>
+            <Text style={{ fontSize: 13, marginRight: 4 }}>📄</Text>
+            <Text style={styles.pdfDownloadBtnText}>PDF</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={openAssignModal} style={styles.headerActionBtn}>
+            <Text style={styles.headerActionText}>+ Assign Job</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 160 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}>
@@ -595,6 +623,23 @@ const styles = StyleSheet.create({
   },
   headerActionText: {
     color: '#125EC9',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  pdfDownloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0F3B8C',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 16,
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  pdfDownloadBtnText: {
+    color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 12,
   },
