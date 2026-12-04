@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { SafeAreaView, View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, Modal, Pressable, Platform, TextInput, Alert, ActivityIndicator, KeyboardAvoidingView } from 'react-native';
 import BottomNav from '../components/BottomNav';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { createLeaveRequest, getMyLeaveCategories, checkLeaveRange } from '../config/api';
+import { createLeaveRequest, getMyLeaveCategories, checkLeaveRange, uploadLeaveAttachment } from '../config/api';
 import { notifyError, notifyInfo, notifySuccess } from '../utils/notify';
 
 function formatDate(d) {
@@ -32,6 +32,100 @@ export default function ApplyLeaveScreen({ navigation }) {
   const [showEnd, setShowEnd] = useState(false);
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
+  const [attachment, setAttachment] = useState(null);
+  const [showAttachmentModal, setShowAttachmentModal] = useState(false);
+  const webFileInputRef = useRef(null);
+  const webCameraInputRef = useRef(null);
+
+  const onPickImageFromCamera = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      try {
+        if (webCameraInputRef.current) {
+          webCameraInputRef.current.value = null;
+          webCameraInputRef.current.click();
+        }
+      } catch (e) {
+        Alert.alert('Error', 'Unable to open camera');
+      }
+      return;
+    }
+    try {
+      const ImagePicker = await import('expo-image-picker');
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission required', 'Camera permission is needed to take a photo.');
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({ allowsEditing: false, quality: 0.8 });
+      if (!result.canceled && result.assets?.length) {
+        const asset = result.assets[0];
+        setAttachment({ uri: asset.uri, name: asset.fileName || 'leave_camera.jpg', type: asset.mimeType || 'image/jpeg' });
+      }
+    } catch (e) {
+      Alert.alert('Error', 'Unable to open camera');
+    }
+  }, []);
+
+  const onPickImageFromLibrary = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      try {
+        if (webFileInputRef.current) {
+          webFileInputRef.current.value = null;
+          webFileInputRef.current.click();
+        }
+      } catch (e) {}
+      return;
+    }
+    try {
+      const ImagePicker = await import('expo-image-picker');
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission required', 'Media library permission is needed.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({ allowsEditing: false, quality: 0.8 });
+      if (!result.canceled && result.assets?.length) {
+        const asset = result.assets[0];
+        setAttachment({ uri: asset.uri, name: asset.fileName || 'leave_gallery.jpg', type: asset.mimeType || 'image/jpeg' });
+      }
+    } catch (e) {
+      Alert.alert('Error', 'Unable to open gallery');
+    }
+  }, []);
+
+  const onPickDocument = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      try {
+        if (webFileInputRef.current) {
+          webFileInputRef.current.value = null;
+          webFileInputRef.current.click();
+        }
+      } catch (e) {}
+      return;
+    }
+    try {
+      const DocumentPicker = await import('expo-document-picker');
+      const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: false });
+      if (res.type === 'success' || (res.assets && res.assets.length > 0)) {
+        const doc = res.assets ? res.assets[0] : res;
+        setAttachment({ uri: doc.uri, name: doc.name || 'document.pdf', type: doc.mimeType || 'application/octet-stream' });
+      }
+    } catch (e) {
+      Alert.alert('Error', 'Unable to open file picker');
+    }
+  }, []);
+
+  const onUploadAttachment = useCallback(() => {
+    setShowAttachmentModal(true);
+  }, []);
+
+  const onWebFileChange = (e) => {
+    const f = e?.target?.files?.[0];
+    if (f) {
+      const objectUrl = URL.createObjectURL(f);
+      setAttachment({ uri: objectUrl, name: f.name || 'attachment.jpg', type: f.type || 'image/jpeg', file: f });
+    }
+  };
 
   // For web fallback we precompute a short list of dates
   const days = useMemo(() => {
@@ -46,9 +140,10 @@ export default function ApplyLeaveScreen({ navigation }) {
 
   useEffect(() => {
     let running = true;
+    const dateIso = startDate ? toIsoDate(startDate) : undefined;
     (async () => {
       try {
-        const res = await getMyLeaveCategories();
+        const res = await getMyLeaveCategories(dateIso);
         if (running && res?.success) {
           const raw = Array.isArray(res.categories) ? res.categories : [];
           // Explicitly filter out any "unpaid" categories from the mobile UI
@@ -61,7 +156,20 @@ export default function ApplyLeaveScreen({ navigation }) {
       } catch (e) {}
     })();
     return () => { running = false; };
-  }, []);
+  }, [startDate]);
+
+  const selectedCategoryObj = useMemo(
+    () => categories.find(c => c.key === categoryKey) || null,
+    [categories, categoryKey]
+  );
+
+  const requestedDays = useMemo(() => {
+    if (!startDate || !endDate) return 0;
+    const s = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+    const e = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+    if (e < s) return 0;
+    return Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1;
+  }, [startDate, endDate]);
 
   const categoryLabel = (c) => `${c.name} (${Math.max(0, Number(c.remaining || 0))} left)`;
 
@@ -119,7 +227,51 @@ export default function ApplyLeaveScreen({ navigation }) {
             </View>
           </View>
 
-          <View style={{ height: 24 }} />
+          {selectedCategoryObj && (startDate || endDate) && (
+            <View style={{
+              backgroundColor: (selectedCategoryObj.hasMonthlyLimit && endDate && requestedDays > Number(selectedCategoryObj.availableThisMonth || 0))
+                ? '#FEF2F2'
+                : '#EFF6FF',
+              borderWidth: 1,
+              borderColor: (selectedCategoryObj.hasMonthlyLimit && endDate && requestedDays > Number(selectedCategoryObj.availableThisMonth || 0))
+                ? '#FCA5A5'
+                : '#BFDBFE',
+              borderRadius: 10,
+              padding: 12,
+              marginBottom: 8,
+            }}>
+              {requestedDays > 0 && (
+                <Text style={{ fontSize: 12, fontFamily: 'Inter_600SemiBold', color: '#1E293B', marginBottom: selectedCategoryObj.hasMonthlyLimit ? 4 : 0 }}>
+                  Selected Duration: {requestedDays} {requestedDays === 1 ? 'day' : 'days'}
+                </Text>
+              )}
+              {selectedCategoryObj.hasMonthlyLimit ? (
+                <>
+                  <Text style={{
+                    fontSize: 13,
+                    fontFamily: 'Inter_600SemiBold',
+                    color: (endDate && requestedDays > Number(selectedCategoryObj.availableThisMonth || 0)) ? '#DC2626' : '#0369A1',
+                  }}>
+                    Available in {selectedCategoryObj.monthName || 'This Month'}: {Math.max(0, Number(selectedCategoryObj.availableThisMonth ?? 0))} day(s) left
+                  </Text>
+                  <Text style={{ fontSize: 11, fontFamily: 'Inter_400Regular', color: '#475569', marginTop: 3 }}>
+                    Annual Balance: {Math.max(0, Number(selectedCategoryObj.remaining || 0))} left • Limit: {selectedCategoryObj.maxLeavePerMonth}/mo{selectedCategoryObj.accumulation ? ' (Accumulation ON)' : ''}
+                  </Text>
+                  {endDate && requestedDays > Number(selectedCategoryObj.availableThisMonth ?? 0) && (
+                    <Text style={{ fontSize: 11, fontFamily: 'Inter_500Medium', color: '#DC2626', marginTop: 4 }}>
+                      ⚠️ Requested days exceed this month&apos;s available limit.
+                    </Text>
+                  )}
+                </>
+              ) : (
+                <Text style={{ fontSize: 12, fontFamily: 'Inter_500Medium', color: '#0369A1' }}>
+                  Annual Balance: {Math.max(0, Number(selectedCategoryObj.remaining || 0))} day(s) left (No monthly cap)
+                </Text>
+              )}
+            </View>
+          )}
+
+          <View style={{ height: 16 }} />
 
           <View style={styles.field}>
             <Text style={styles.label}>Reason</Text>
@@ -133,6 +285,128 @@ export default function ApplyLeaveScreen({ navigation }) {
                 multiline
               />
             </View>
+          </View>
+
+          <View style={{ height: 16 }} />
+
+          <View style={styles.field}>
+            <Text style={styles.label}>Attachment (Optional)</Text>
+            <View style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderWidth: 1,
+              borderColor: '#E5E7EB',
+              borderRadius: 8,
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              backgroundColor: '#F9FAFB'
+            }}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                {attachment ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 13, color: '#125EC9', fontFamily: 'Inter_500Medium', flex: 1 }} numberOfLines={1}>
+                      📎 {attachment.name || 'Selected File'}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={{ fontSize: 12, color: '#9CA3AF', fontFamily: 'Inter_400Regular' }}>
+                    Upload medical slip, ticket, or document
+                  </Text>
+                )}
+              </View>
+
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                {!attachment ? (
+                  <>
+                    <TouchableOpacity
+                      onPress={onPickImageFromCamera}
+                      activeOpacity={0.8}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        backgroundColor: '#059669',
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 6
+                      }}
+                    >
+                      <Text style={{ color: '#fff', fontSize: 11, fontFamily: 'Inter_600SemiBold' }}>
+                        📷 Camera
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={onUploadAttachment}
+                      activeOpacity={0.8}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        backgroundColor: '#125EC9',
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 6
+                      }}
+                    >
+                      <Text style={{ color: '#fff', fontSize: 11, fontFamily: 'Inter_600SemiBold' }}>
+                        📁 Upload
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <>
+                    <TouchableOpacity
+                      onPress={() => setShowAttachmentModal(true)}
+                      activeOpacity={0.8}
+                      style={{
+                        backgroundColor: '#125EC9',
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 6
+                      }}
+                    >
+                      <Text style={{ color: '#fff', fontSize: 11, fontFamily: 'Inter_600SemiBold' }}>
+                        Change
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => setAttachment(null)}
+                      activeOpacity={0.8}
+                      style={{
+                        backgroundColor: '#EF4444',
+                        paddingHorizontal: 8,
+                        paddingVertical: 6,
+                        borderRadius: 6
+                      }}
+                    >
+                      <Text style={{ color: '#fff', fontSize: 11, fontFamily: 'Inter_600SemiBold' }}>✕</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
+            </View>
+
+            {Platform.OS === 'web' && (
+              <>
+                <input
+                  ref={webFileInputRef}
+                  type="file"
+                  style={{ display: 'none' }}
+                  onChange={onWebFileChange}
+                />
+                <input
+                  ref={webCameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  style={{ display: 'none' }}
+                  onChange={onWebFileChange}
+                />
+              </>
+            )}
           </View>
         </ScrollView>
 
@@ -169,12 +443,25 @@ export default function ApplyLeaveScreen({ navigation }) {
                 return;
               }
 
+              let attachmentUrl = null;
+              if (attachment) {
+                try {
+                  const upRes = await uploadLeaveAttachment(attachment);
+                  if (upRes?.success && upRes.url) {
+                    attachmentUrl = upRes.url;
+                  }
+                } catch (upErr) {
+                  console.error('Failed to upload attachment:', upErr);
+                }
+              }
+
               const res = await createLeaveRequest({
                 leaveType: 'PAID',
                 startDate: toIsoDate(startDate),
                 endDate: toIsoDate(endDate),
                 reason: reason?.trim() ? reason.trim() : undefined,
                 categoryKey,
+                attachment: attachmentUrl
               });
               if (res?.success) {
                 notifySuccess('Leave request submitted successfully.');
@@ -194,6 +481,67 @@ export default function ApplyLeaveScreen({ navigation }) {
         </TouchableOpacity>
       </KeyboardAvoidingView>
 
+      {/* Attachment Source Selection Modal */}
+      <Modal visible={showAttachmentModal} transparent animationType="fade" onRequestClose={() => setShowAttachmentModal(false)}>
+        <View style={styles.modalContainerCenter}>
+          <Pressable style={styles.modalBackdropFill} onPress={() => setShowAttachmentModal(false)} />
+          <View style={[styles.modalDialog, { maxWidth: 330, padding: 20 }]}>
+            <Text style={[styles.modalTitle, { textAlign: 'center', fontSize: 16, marginBottom: 16 }]}>
+              Attach Document / Photo
+            </Text>
+
+            <TouchableOpacity
+              style={styles.attachmentOptionBtn}
+              onPress={() => {
+                setShowAttachmentModal(false);
+                setTimeout(onPickImageFromCamera, 150);
+              }}
+            >
+              <Text style={styles.attachmentOptionIcon}>📷</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.attachmentOptionTitle}>Take Photo</Text>
+                <Text style={styles.attachmentOptionSub}>Use camera to capture document</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.attachmentOptionBtn}
+              onPress={() => {
+                setShowAttachmentModal(false);
+                setTimeout(onPickImageFromLibrary, 150);
+              }}
+            >
+              <Text style={styles.attachmentOptionIcon}>🖼️</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.attachmentOptionTitle}>Photo Library</Text>
+                <Text style={styles.attachmentOptionSub}>Choose image from gallery</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.attachmentOptionBtn}
+              onPress={() => {
+                setShowAttachmentModal(false);
+                setTimeout(onPickDocument, 150);
+              }}
+            >
+              <Text style={styles.attachmentOptionIcon}>📄</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.attachmentOptionTitle}>Browse Document</Text>
+                <Text style={styles.attachmentOptionSub}>PDF, DOC, or file</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.attachmentCancelBtn}
+              onPress={() => setShowAttachmentModal(false)}
+            >
+              <Text style={styles.attachmentCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* Type Picker Modal */}
       <Modal visible={showType} transparent animationType="fade" onRequestClose={() => setShowType(false)}>
         <View style={styles.modalContainerCenter}>
@@ -203,6 +551,11 @@ export default function ApplyLeaveScreen({ navigation }) {
             {categories.map((c) => (
               <TouchableOpacity key={c.key} style={styles.modalRow} onPress={() => { setCategoryKey(c.key); setShowType(false); }}>
                 <Text style={styles.modalText}>{categoryLabel(c)}</Text>
+                {c.hasMonthlyLimit && (
+                  <Text style={{ fontSize: 11, color: '#0369A1', marginTop: 2, fontFamily: 'Inter_500Medium' }}>
+                    Avail in {c.monthName || 'this month'}: {Math.max(0, Number(c.availableThisMonth ?? 0))} day(s) (Limit: {c.maxLeavePerMonth}/mo)
+                  </Text>
+                )}
               </TouchableOpacity>
             ))}
           </View>
@@ -419,4 +772,42 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   valueText: { color: '#1f2c3a', fontFamily: 'Inter_500Medium' },
+  attachmentOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFF',
+    borderWidth: 1,
+    borderColor: '#E6EEFF',
+    marginBottom: 10,
+  },
+  attachmentOptionIcon: {
+    fontSize: 22,
+    marginRight: 12,
+  },
+  attachmentOptionTitle: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 14,
+    color: '#1f2c3a',
+  },
+  attachmentOptionSub: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 11,
+    color: '#6B7280',
+    marginTop: 2,
+  },
+  attachmentCancelBtn: {
+    marginTop: 6,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderRadius: 8,
+    backgroundColor: '#F3F4F6',
+  },
+  attachmentCancelText: {
+    fontFamily: 'Inter_500Medium',
+    color: '#4B5563',
+    fontSize: 13,
+  },
 });

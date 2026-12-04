@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { SafeAreaView, View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, Alert, ActivityIndicator, Modal } from 'react-native';
+import { SafeAreaView, View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, Alert, ActivityIndicator, Modal, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomNav from '../components/BottomNav';
-import { listAllLeaveRequests, listMyLeaveRequests, updateLeaveStatus, listMyLeaveEncashments } from '../config/api';
+import { listAllLeaveRequests, listMyLeaveRequests, updateLeaveStatus, listMyLeaveEncashments, api } from '../config/api';
 import { notifyError, notifySuccess } from '../utils/notify';
 
 export default function LeaveScreen({ navigation }) {
@@ -237,6 +237,22 @@ export default function LeaveScreen({ navigation }) {
                 <Text style={styles.value}>{String(it.status || '-')}</Text>
               </View>
             </View>
+
+            {it.attachment ? (
+              <View style={{ marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F3F4F6', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={styles.muted}>Attachment</Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    const base = api.defaults.baseURL || '';
+                    const fullUrl = it.attachment.startsWith('http') ? it.attachment : `${base}${it.attachment}`;
+                    Linking.openURL(fullUrl);
+                  }}
+                  style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 2 }}
+                >
+                  <Text style={{ fontSize: 12, color: '#125EC9', fontFamily: 'Inter_600SemiBold' }}>📎 View File</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
 
             {it.status === 'APPROVED' ? (
               <View style={[styles.cardRow, { marginTop: 6 }]}>

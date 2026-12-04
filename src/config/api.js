@@ -479,8 +479,26 @@ export async function endBreak() {
   return resp.data;
 }
 
-export async function createLeaveRequest({ startDate, endDate, leaveType, reason, categoryKey }) {
-  const resp = await api.post('/leave', { startDate, endDate, leaveType, reason, categoryKey });
+export async function uploadLeaveAttachment(fileObj) {
+  if (!fileObj) return { success: false, message: 'Invalid file' };
+  const formData = new FormData();
+  if (Platform.OS === 'web' && fileObj.file) {
+    formData.append('file', fileObj.file);
+  } else {
+    formData.append('file', {
+      uri: fileObj.uri,
+      name: fileObj.name || `leave_${Date.now()}.jpg`,
+      type: fileObj.type || fileObj.mimeType || 'image/jpeg',
+    });
+  }
+  const resp = await api.post('/leave/upload', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  });
+  return resp.data;
+}
+
+export async function createLeaveRequest({ startDate, endDate, leaveType, reason, categoryKey, attachment }) {
+  const resp = await api.post('/leave', { startDate, endDate, leaveType, reason, categoryKey, attachment });
   return resp.data;
 }
 
