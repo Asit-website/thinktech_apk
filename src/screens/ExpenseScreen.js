@@ -1,10 +1,21 @@
-import React, { useCallback, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Image, TextInput, Platform, Alert, ActivityIndicator, Modal, KeyboardAvoidingView, RefreshControl, StyleSheet, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useNavigation } from '@react-navigation/native';
 import { API_BASE_URL, submitExpense, updateExpense, getMyExpenses } from '../config/api';
 import { notifySuccess, notifyError } from '../utils/notify';
+
+function formatLocalDateKey(val) {
+  if (!val) return '';
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) return val.trim();
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 export default function ExpenseScreen() {
   const navigation = useNavigation();
@@ -16,6 +27,13 @@ export default function ExpenseScreen() {
 
   // List states
   const [claims, setClaims] = useState([]);
+  const [backdatePolicy, setBackdatePolicy] = useState(null);
+
+  const minExpenseDateObj = useMemo(() => {
+    if (!backdatePolicy?.minAllowedDate) return undefined;
+    const [yy, mm, dd] = String(backdatePolicy.minAllowedDate).split('-').map(Number);
+    return yy && mm && dd ? new Date(yy, mm - 1, dd) : undefined;
+  }, [backdatePolicy]);
   const [activeTab, setActiveTab] = useState('all');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -69,6 +87,9 @@ export default function ExpenseScreen() {
       const res = await getMyExpenses();
       if (res?.success && Array.isArray(res.claims)) {
         setClaims(res.claims);
+      }
+      if (res?.success) {
+        setBackdatePolicy(res.expenseBackdatePolicy || null);
       }
     } catch (e) {
       console.error('Failed to load expenses:', e);
@@ -234,12 +255,18 @@ export default function ExpenseScreen() {
       }
     }
 
+    const chosenDateKey = formatLocalDateKey(expenseDate);
+    const editingUnchangedDate = editingClaim?.expenseDate && chosenDateKey === formatLocalDateKey(editingClaim.expenseDate);
+    if (backdatePolicy?.minAllowedDate && chosenDateKey && chosenDateKey < backdatePolicy.minAllowedDate && !editingUnchangedDate) {
+      return notifyError(`Expense date cannot be before ${backdatePolicy.minAllowedDate} (Allowed backdate limit: ${backdatePolicy.limitDays} days)`);
+    }
+
     try {
       setSubmitting(true);
       if (editingClaim?.id) {
         const payload = {
           expenseType: expenses[0]?.expenseType || 'Other',
-          expenseDate,
+          expenseDate: chosenDateKey || expenseDate,
           description: globalDescription,
           expenses
         };
@@ -253,7 +280,7 @@ export default function ExpenseScreen() {
       } else {
         const res = await submitExpense({
           expenseType: expenses[0]?.expenseType || 'Other',
-          expenseDate,
+          expenseDate: chosenDateKey || expenseDate,
           description: globalDescription,
           expenses
         });
@@ -892,7 +919,15 @@ export default function ExpenseScreen() {
               if (Platform.OS === 'android' && DateTimePickerAndroid && DateTimePickerAndroid.open) {
                 DateTimePickerAndroid.open({
                   value: expenseDate || new Date(),
-                  onChange: (_e, val) => { if (val) setExpenseDate(val); },
+                  minimumDate: minExpenseDateObj,
+                  onChange: (_e, val) => {
+                    if (!val) return;
+                    if (backdatePolicy?.minAllowedDate && formatLocalDateKey(val) < backdatePolicy.minAllowedDate) {
+                      notifyError(`Allowed from ${backdatePolicy.minAllowedDate} (Last ${backdatePolicy.limitDays} days)`);
+                      return;
+                    }
+                    setExpenseDate(val);
+                  },
                   mode: 'date',
                   is24Hour: true,
                 });
@@ -902,8 +937,27 @@ export default function ExpenseScreen() {
             }} style={{ backgroundColor: '#F3F4F6', borderRadius: 8, padding: 12, marginTop: 6, marginBottom: 12 }}>
               <Text style={{ color: '#374151' }}>{expenseDate ? (new Date(expenseDate)).toDateString() : 'Select date'}</Text>
             </TouchableOpacity>
+            {backdatePolicy?.limitDays ? (
+              <Text style={{ fontSize: 11, color: '#0369A1', marginTop: -6, marginBottom: 10 }}>
+                Allowed from {backdatePolicy.minAllowedDate} (Last {backdatePolicy.limitDays} days)
+              </Text>
+            ) : null}
             {showDate && (
-              <DateTimePicker value={expenseDate || new Date()} mode="date" display="calendar" onChange={(_e, val) => { setShowDate(Platform.OS === 'ios'); if (val) setExpenseDate(val); }} />
+              <DateTimePicker
+                value={expenseDate || new Date()}
+                minimumDate={minExpenseDateObj}
+                mode="date"
+                display="calendar"
+                onChange={(_e, val) => {
+                  setShowDate(Platform.OS === 'ios');
+                  if (!val) return;
+                  if (backdatePolicy?.minAllowedDate && formatLocalDateKey(val) < backdatePolicy.minAllowedDate) {
+                    notifyError(`Allowed from ${backdatePolicy.minAllowedDate} (Last ${backdatePolicy.limitDays} days)`);
+                    return;
+                  }
+                  setExpenseDate(val);
+                }}
+              />
             )}
 
             <Text style={{ color: '#6B7280', fontFamily: 'Inter_500Medium', fontSize: 12, marginTop: 12 }}>Description</Text>
