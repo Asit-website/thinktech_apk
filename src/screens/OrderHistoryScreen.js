@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   SafeAreaView,
@@ -14,9 +14,11 @@ import {
   RefreshControl,
   Linking,
   Platform,
+  TextInput,
+  Pressable,
 } from 'react-native';
 import BottomNav from '../components/BottomNav';
-import { listMyOrders, API_BASE_URL } from '../config/api';
+import { listMyOrders, listMyClients, API_BASE_URL } from '../config/api';
 import dayjs from 'dayjs';
 import CustomDatePicker from '../components/CustomDatePicker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -30,15 +32,26 @@ export default function OrderHistoryScreen({ navigation }) {
   const [selectedDate, setSelectedDate] = useState(dayjs());
   const [scopeFilter, setScopeFilter] = useState('ALL'); // 'ALL' | 'TODAY' | 'DATE'
   const [showDatePickerModal, setShowDatePickerModal] = useState(false);
+  const [clientsList, setClientsList] = useState([]);
+  const [clientFilter, setClientFilter] = useState(null);
+  const [dealerFilter, setDealerFilter] = useState(null);
+  const [filterPickerMode, setFilterPickerMode] = useState(null); // null | 'client' | 'dealer'
+  const [filterPickerSearch, setFilterPickerSearch] = useState('');
 
   const fetchOrders = async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
     try {
-      const res = await listMyOrders();
+      const [res, cRes] = await Promise.all([
+        listMyOrders(),
+        listMyClients().catch(() => null),
+      ]);
       if (res?.success && Array.isArray(res.orders)) {
         setOrders(res.orders);
       } else {
         console.warn('Failed to load order history:', res?.message);
+      }
+      if (cRes?.success && Array.isArray(cRes.clients)) {
+        setClientsList(cRes.clients);
       }
     } catch (e) {
       console.error('Error fetching order history:', e);
@@ -47,6 +60,52 @@ export default function OrderHistoryScreen({ navigation }) {
       setRefreshing(false);
     }
   };
+
+  const clientFilterOptions = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    [...(clientsList || []).map((c) => c.name), ...(orders || []).map((o) => o.client?.name || o.clientName)].forEach((rawName) => {
+      const clean = String(rawName || '').trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        out.push(clean);
+      }
+    });
+    out.sort((a, b) => a.localeCompare(b));
+    return out;
+  }, [clientsList, orders]);
+
+  const dealerFilterOptions = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    const selectedClientLower = clientFilter ? String(clientFilter).trim().toLowerCase() : '';
+    const sourceClients = selectedClientLower
+      ? (clientsList || []).filter((c) => String(c.name || '').trim().toLowerCase() === selectedClientLower)
+      : (clientsList || []);
+    const sourceOrders = selectedClientLower
+      ? (orders || []).filter((o) => String(o.client?.name || o.clientName || '').trim().toLowerCase() === selectedClientLower)
+      : (orders || []);
+
+    [
+      ...sourceClients.flatMap((c) => (Array.isArray(c.dealers) ? c.dealers : [])),
+      ...sourceOrders.map((o) => o.dealerName),
+    ].forEach((rawDealer) => {
+      const clean = String(rawDealer || '').trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        out.push(clean);
+      }
+    });
+    out.sort((a, b) => a.localeCompare(b));
+    return out;
+  }, [clientsList, orders, clientFilter]);
+
+  const filteredPickerOptions = useMemo(() => {
+    const list = filterPickerMode === 'client' ? clientFilterOptions : dealerFilterOptions;
+    const q = String(filterPickerSearch || '').trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((item) => String(item || '').toLowerCase().includes(q));
+  }, [filterPickerMode, filterPickerSearch, clientFilterOptions, dealerFilterOptions]);
 
   useEffect(() => {
     fetchOrders();
@@ -153,7 +212,10 @@ export default function OrderHistoryScreen({ navigation }) {
         <View style={styles.cardContent}>
           <View style={styles.infoRow}>
             <View style={styles.clientDetails}>
-              <Text style={styles.clientName}>{order.client?.name || order.remarks || 'Direct Sales'}</Text>
+              <Text style={styles.clientName}>{order.client?.name || order.clientName || order.remarks || 'Direct Sales'}</Text>
+              {order.dealerName ? (
+                <Text style={styles.dealerSummary} numberOfLines={1}>Dealer: {order.dealerName}</Text>
+              ) : null}
               <Text style={styles.itemsSummary}>
                 {order.items?.length || 0} Products ({totalQty} units)
               </Text>
@@ -248,8 +310,16 @@ export default function OrderHistoryScreen({ navigation }) {
     return true;
   });
 
+  const clientDealerFilteredOrders = dateFilteredOrders.filter((o) => {
+    const oClient = String(o.client?.name || o.clientName || '').trim().toLowerCase();
+    const oDealer = String(o.dealerName || '').trim().toLowerCase();
+    const matchClient = !clientFilter || oClient === String(clientFilter).trim().toLowerCase();
+    const matchDealer = !dealerFilter || oDealer === String(dealerFilter).trim().toLowerCase();
+    return matchClient && matchDealer;
+  });
+
   // Filter Logic
-  const filteredOrders = dateFilteredOrders.filter((o) => {
+  const filteredOrders = clientDealerFilteredOrders.filter((o) => {
     if (activeTab === 'ALL') return true;
     const m = String(o.paymentMethod || '').toUpperCase();
     if (activeTab === 'CASH') return m.includes('CASH');
@@ -259,7 +329,7 @@ export default function OrderHistoryScreen({ navigation }) {
   });
 
   const countOrders = (tab) => {
-    return dateFilteredOrders.filter((o) => {
+    return clientDealerFilteredOrders.filter((o) => {
       if (tab === 'ALL') return true;
       const m = String(o.paymentMethod || '').toUpperCase();
       if (tab === 'CASH') return m.includes('CASH');
@@ -372,6 +442,62 @@ export default function OrderHistoryScreen({ navigation }) {
         </TouchableOpacity>
       </View>
 
+      {/* Client & Dealer Filter Row */}
+      <View style={styles.extraFilterRow}>
+        <View style={styles.extraFilterItem}>
+          <TouchableOpacity
+            onPress={() => {
+              setFilterPickerSearch('');
+              setFilterPickerMode('client');
+            }}
+            style={[styles.extraFilterBtn, clientFilter && styles.extraFilterBtnActive]}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.extraFilterText, clientFilter && styles.extraFilterTextActive]} numberOfLines={1}>
+              {clientFilter || 'Filter by Client'}
+            </Text>
+            {clientFilter ? (
+              <TouchableOpacity
+                onPress={() => {
+                  setClientFilter(null);
+                  setDealerFilter(null);
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Text style={styles.extraFilterClear}>✕</Text>
+              </TouchableOpacity>
+            ) : (
+              <Text style={styles.extraFilterChevron}>▾</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.extraFilterItem}>
+          <TouchableOpacity
+            onPress={() => {
+              setFilterPickerSearch('');
+              setFilterPickerMode('dealer');
+            }}
+            style={[styles.extraFilterBtn, dealerFilter && styles.extraFilterBtnActive]}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.extraFilterText, dealerFilter && styles.extraFilterTextActive]} numberOfLines={1}>
+              {dealerFilter || 'Filter by Dealer'}
+            </Text>
+            {dealerFilter ? (
+              <TouchableOpacity
+                onPress={() => setDealerFilter(null)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Text style={styles.extraFilterClear}>✕</Text>
+              </TouchableOpacity>
+            ) : (
+              <Text style={styles.extraFilterChevron}>▾</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </View>
+
       {/* Segmented control tabs (identical to Visit History) */}
       <View style={styles.tabContainer}>
         <TouchableOpacity
@@ -480,9 +606,12 @@ export default function OrderHistoryScreen({ navigation }) {
                 <View style={styles.section}>
                   <Text style={styles.sectionTitle}>Client Details</Text>
                   <View style={styles.detailsBox}>
-                    <Text style={styles.detailName}>{selectedOrder.client?.name || 'Direct Sales'}</Text>
+                    <Text style={styles.detailName}>{selectedOrder.client?.name || selectedOrder.clientName || 'Direct Sales'}</Text>
                     {selectedOrder.client?.clientType ? (
                       <Text style={styles.detailSub}>{selectedOrder.client.clientType}</Text>
+                    ) : null}
+                    {selectedOrder.dealerName ? (
+                      <Text style={[styles.detailSub, { color: '#125EC9', marginTop: 4 }]}>Dealer: {selectedOrder.dealerName}</Text>
                     ) : null}
 
                     {selectedOrder.client?.phone ? (
@@ -606,6 +735,105 @@ export default function OrderHistoryScreen({ navigation }) {
         </Modal>
       )}
 
+
+      {/* Client / Dealer Filter Picker Modal */}
+      {filterPickerMode ? (
+        <Modal
+          transparent
+          animationType="fade"
+          visible
+          onRequestClose={() => setFilterPickerMode(null)}
+        >
+          <Pressable
+            style={styles.pickerModalBackdrop}
+            onPress={() => setFilterPickerMode(null)}
+          >
+            <Pressable style={styles.pickerModalCard} onPress={(e) => e.stopPropagation()}>
+              <View style={styles.pickerModalHeader}>
+                <Text style={styles.pickerModalTitle}>
+                  {filterPickerMode === 'client' ? 'Filter by Client' : 'Filter by Dealer'}
+                </Text>
+                <TouchableOpacity onPress={() => setFilterPickerMode(null)}>
+                  <Text style={{ color: '#6B7280', fontSize: 18 }}>✕</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={{ padding: 12 }}>
+                <View style={styles.pickerSearchBox}>
+                  <TextInput
+                    value={filterPickerSearch}
+                    onChangeText={setFilterPickerSearch}
+                    placeholder={filterPickerMode === 'client' ? 'Search client...' : 'Search dealer...'}
+                    placeholderTextColor="#9CA3AF"
+                    style={styles.pickerSearchInput}
+                  />
+                </View>
+                <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 280 }}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      if (filterPickerMode === 'client') {
+                        setClientFilter(null);
+                        setDealerFilter(null);
+                      } else {
+                        setDealerFilter(null);
+                      }
+                      setFilterPickerMode(null);
+                    }}
+                    style={[
+                      styles.pickerOptionRow,
+                      (filterPickerMode === 'client' ? !clientFilter : !dealerFilter) && styles.pickerOptionRowActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.pickerOptionText,
+                        (filterPickerMode === 'client' ? !clientFilter : !dealerFilter) && styles.pickerOptionTextActive,
+                      ]}
+                    >
+                      {filterPickerMode === 'client' ? 'All Clients' : 'All Dealers'}
+                    </Text>
+                    {(filterPickerMode === 'client' ? !clientFilter : !dealerFilter) ? (
+                      <Text style={{ color: '#125EC9', fontSize: 13 }}>✓</Text>
+                    ) : null}
+                  </TouchableOpacity>
+
+                  {filteredPickerOptions.length === 0 ? (
+                    <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+                      <Text style={{ color: '#6B7280', fontFamily: 'Inter_400Regular', fontSize: 13 }}>
+                        {filterPickerMode === 'client' ? 'No clients found' : 'No dealers found'}
+                      </Text>
+                    </View>
+                  ) : (
+                    filteredPickerOptions.map((item, idx) => {
+                      const activeVal = filterPickerMode === 'client' ? clientFilter : dealerFilter;
+                      const isActive = activeVal && String(activeVal).toLowerCase() === String(item).toLowerCase();
+                      return (
+                        <TouchableOpacity
+                          key={`${item}-${idx}`}
+                          onPress={() => {
+                            if (filterPickerMode === 'client') {
+                              setClientFilter(item);
+                              setDealerFilter(null);
+                            } else {
+                              setDealerFilter(item);
+                            }
+                            setFilterPickerMode(null);
+                          }}
+                          style={[styles.pickerOptionRow, isActive && styles.pickerOptionRowActive]}
+                        >
+                          <Text style={[styles.pickerOptionText, isActive && styles.pickerOptionTextActive]}>
+                            {item}
+                          </Text>
+                          {isActive ? <Text style={{ color: '#125EC9', fontSize: 13 }}>✓</Text> : null}
+                        </TouchableOpacity>
+                      );
+                    })
+                  )}
+                </ScrollView>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
 
       {/* Particular Date Calendar Picker Modal */}
       <CustomDatePicker
@@ -1269,5 +1497,126 @@ const styles = StyleSheet.create({
     width: 12,
     height: 12,
     tintColor: '#125EC9',
+  },
+  dealerSummary: {
+    fontSize: 12,
+    color: '#125EC9',
+    fontFamily: 'Inter_500Medium',
+    marginTop: 2,
+  },
+  extraFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 2,
+    gap: 8,
+  },
+  extraFilterItem: {
+    flex: 1,
+  },
+  extraFilterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    height: 36,
+  },
+  extraFilterBtnActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#93C5FD',
+  },
+  extraFilterText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#475467',
+    fontFamily: 'Inter_500Medium',
+    marginRight: 6,
+  },
+  extraFilterTextActive: {
+    color: '#125EC9',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  extraFilterChevron: {
+    fontSize: 11,
+    color: '#64748B',
+  },
+  extraFilterClear: {
+    fontSize: 12,
+    color: '#DC2626',
+    fontFamily: 'Inter_600SemiBold',
+    paddingHorizontal: 2,
+  },
+  pickerModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  pickerModalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  pickerModalHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  pickerModalTitle: {
+    color: '#111827',
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 14,
+  },
+  pickerSearchBox: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    paddingHorizontal: 12,
+    marginBottom: 10,
+  },
+  pickerSearchInput: {
+    height: 40,
+    fontSize: 13,
+    color: '#111827',
+    outlineStyle: 'none',
+    outlineWidth: 0,
+    outlineColor: 'transparent',
+  },
+  pickerOptionRow: {
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  pickerOptionRowActive: {
+    backgroundColor: '#EFF6FF',
+  },
+  pickerOptionText: {
+    color: '#111827',
+    fontFamily: 'Inter_500Medium',
+    fontSize: 13,
+  },
+  pickerOptionTextActive: {
+    color: '#125EC9',
+    fontFamily: 'Inter_600SemiBold',
   },
 });

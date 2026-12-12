@@ -510,12 +510,13 @@ export default function MeetingScreen({ navigation, route }) {
         initialDate={selectedDate.toDate()}
       />
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.tabBarWrapper}
-        contentContainerStyle={styles.tabBar}
-      >
+      <View style={styles.tabBarContainer}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.tabBarWrapper}
+          contentContainerStyle={styles.tabBar}
+        >
         {MEETING_STATUS_TABS.map(tab => (
           <TouchableOpacity
             key={tab.value}
@@ -530,7 +531,8 @@ export default function MeetingScreen({ navigation, route }) {
             </Text>
           </TouchableOpacity>
         ))}
-      </ScrollView>
+        </ScrollView>
+      </View>
 
       {loading ? (
         <ActivityIndicator size="large" color="#125EC9" style={{ marginTop: 50 }} />
@@ -1196,31 +1198,38 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 12,
   },
+  tabBarContainer: {
+      backgroundColor: '#fff',
+      borderBottomWidth: 1,
+      borderBottomColor: '#F3F4F6',
+      flexShrink: 0,
+      height: 52,
+      justifyContent: 'center',
+  },
   tabBarWrapper: {
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
-    flexGrow: 0,
+      flexGrow: 0,
+      height: 52,
   },
   tabBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    gap: 8,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      gap: 8,
   },
   tab: {
-    paddingVertical: 7,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 10,
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+      paddingVertical: 7,
+      paddingHorizontal: 14,
+      minHeight: 34,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 10,
+      backgroundColor: '#F9FAFB',
+      borderWidth: 1,
+      borderColor: '#E5E7EB',
   },
   activeTab: { backgroundColor: '#125EC9', borderColor: '#125EC9' },
-  tabText: { fontSize: 11, fontWeight: '700', color: '#6B7280', textTransform: 'uppercase' },
+  tabText: { fontSize: 11, lineHeight: 15, fontWeight: '700', color: '#6B7280', textTransform: 'uppercase', includeFontPadding: false },
   activeTabText: {
     color: '#fff',
   },

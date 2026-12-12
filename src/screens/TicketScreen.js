@@ -23,6 +23,7 @@ import { listMyTickets, createTicket, updateTicket, updateTicketStatus, listStaf
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import dayjs from 'dayjs';
 import CustomDatePicker from '../components/CustomDatePicker';
+import { notifySuccess, notifyError } from '../utils/notify';
 
 const STATUS_OPTIONS = [
     { label: 'All', value: 'ALL', color: '#1E293B', bg: '#F1F5F9' },
@@ -33,6 +34,14 @@ const STATUS_OPTIONS = [
 ];
 
 const PRIORITY_OPTIONS = ['LOW', 'MEDIUM', 'HIGH'];
+
+const getTicketAssignees = (ticket) => {
+    const assignedStaff = Array.isArray(ticket?.assignedStaff) ? ticket.assignedStaff : [];
+    if (ticket?.assignee && !assignedStaff.some(member => String(member.id) === String(ticket.assignee.id))) {
+        return [ticket.assignee, ...assignedStaff];
+    }
+    return assignedStaff;
+};
 
 export default function TicketScreen({ navigation, route }) {
     const [tickets, setTickets] = useState([]);
@@ -53,7 +62,9 @@ export default function TicketScreen({ navigation, route }) {
     const [newTitle, setNewTitle] = useState('');
     const [newDesc, setNewDesc] = useState('');
     const [newPriority, setNewPriority] = useState('MEDIUM');
-    const [newAllocatedTo, setNewAllocatedTo] = useState(null);
+    const [newAllocatedToIds, setNewAllocatedToIds] = useState([]);
+    const [newStaffSearch, setNewStaffSearch] = useState('');
+    const [showStaffDropdown, setShowStaffDropdown] = useState(false);
     const [newDueDate, setNewDueDate] = useState(new Date());
     const [newTicketId, setNewTicketId] = useState('');
     const [attachment, setAttachment] = useState(null);
@@ -108,7 +119,7 @@ export default function TicketScreen({ navigation, route }) {
             }
         } catch (e) {
             console.error('Error opening tickets PDF:', e);
-            Alert.alert('Error', 'Failed to open tickets PDF');
+            notifyError('Failed to open tickets PDF');
         }
     };
 
@@ -202,38 +213,62 @@ export default function TicketScreen({ navigation, route }) {
     };
 
     const handleCreate = async () => {
-        if (!newTitle || !newAllocatedTo || !newTicketId) {
-            Alert.alert('Error', 'Please enter Title, Ticket ID and select staff');
+        if (!newTitle?.trim() || newAllocatedToIds.length === 0 || !newTicketId?.trim()) {
+            notifyError('Please enter Title, Ticket ID and select staff');
             return;
         }
         try {
-            const formData = new FormData();
-            formData.append('title', newTitle);
-            formData.append('ticketId', newTicketId);
-            formData.append('description', newDesc);
-            formData.append('priority', newPriority);
-            formData.append('allocatedTo', String(newAllocatedTo));
-            formData.append('dueDate', newDueDate ? (newDueDate instanceof Date ? newDueDate.toISOString().split('T')[0] : newDueDate) : '');
-
+            const dueDateStr = newDueDate ? dayjs(newDueDate).format('YYYY-MM-DD') : '';
+            let payload;
             if (attachment && attachment.uri) {
-                const fileName = attachment.uri.split('/').pop() || 'ticket_attachment.jpg';
-                formData.append('attachment', {
-                    uri: attachment.uri,
-                    name: fileName,
-                    type: 'image/jpeg',
-                });
+                const formData = new FormData();
+                formData.append('title', newTitle.trim());
+                formData.append('ticketId', newTicketId.trim());
+                formData.append('description', (newDesc || '').trim());
+                formData.append('priority', newPriority || 'MEDIUM');
+                formData.append('allocatedTo', String(newAllocatedToIds[0]));
+                formData.append('allocatedToIds', JSON.stringify(newAllocatedToIds));
+                if (dueDateStr) formData.append('dueDate', dueDateStr);
+
+                const fileName = attachment.fileName || attachment.uri.split('/').pop() || 'ticket_attachment.jpg';
+                const mimeType = attachment.mimeType || 'image/jpeg';
+                if (Platform.OS === 'web') {
+                    const r = await fetch(attachment.uri);
+                    const blob = await r.blob();
+                    formData.append('attachment', new File([blob], fileName, { type: blob.type || mimeType }));
+                } else {
+                    formData.append('attachment', {
+                        uri: attachment.uri,
+                        name: fileName,
+                        type: mimeType,
+                    });
+                }
+                payload = formData;
+            } else {
+                payload = {
+                    title: newTitle.trim(),
+                    ticketId: newTicketId.trim(),
+                    description: (newDesc || '').trim(),
+                    priority: newPriority || 'MEDIUM',
+                    allocatedTo: Number(newAllocatedToIds[0]),
+                    allocatedToIds: newAllocatedToIds,
+                    dueDate: dueDateStr || null,
+                };
             }
 
-            const res = isEditMode
-                ? await updateTicket(editingTicketId, formData)
-                : await createTicket(formData);
+            if (isEditMode) {
+                await updateTicket(editingTicketId, payload);
+            } else {
+                await createTicket(payload);
+            }
 
+            notifySuccess(isEditMode ? 'Ticket updated successfully' : 'Ticket assigned successfully');
             setShowCreateModal(false);
             resetCreateForm();
             fetchData();
         } catch (e) {
-            const errMsg = e?.response?.data?.message || `Failed to ${isEditMode ? 'update' : 'create'} ticket`;
-            Alert.alert('Error', errMsg);
+            const errMsg = e?.response?.data?.message || e?.message || `Failed to ${isEditMode ? 'update' : 'create'} ticket`;
+            notifyError(errMsg);
         }
     };
 
@@ -245,7 +280,15 @@ export default function TicketScreen({ navigation, route }) {
         setAttachment(null);
         setNewDesc(ticket.description || '');
         setNewPriority(ticket.priority || 'MEDIUM');
-        setNewAllocatedTo(ticket.allocatedTo);
+        const assignedIds = getTicketAssignees(ticket)
+            .map(member => Number(member.id))
+            .filter(id => Number.isInteger(id) && id > 0);
+        if (ticket.allocatedTo && !assignedIds.includes(Number(ticket.allocatedTo))) {
+            assignedIds.unshift(Number(ticket.allocatedTo));
+        }
+        setNewAllocatedToIds([...new Set(assignedIds)]);
+        setNewStaffSearch('');
+        setShowStaffDropdown(false);
         setNewDueDate(ticket.dueDate ? new Date(ticket.dueDate) : new Date());
         setShowCreateModal(true);
     };
@@ -256,7 +299,9 @@ export default function TicketScreen({ navigation, route }) {
         setAttachment(null);
         setNewDesc('');
         setNewPriority('MEDIUM');
-        setNewAllocatedTo(null);
+        setNewAllocatedToIds([]);
+        setNewStaffSearch('');
+        setShowStaffDropdown(false);
         setNewDueDate(new Date());
         setIsEditMode(false);
         setEditingTicketId(null);
@@ -269,15 +314,19 @@ export default function TicketScreen({ navigation, route }) {
             setUpdateRemarks('');
             fetchData();
         } catch (e) {
-            const errMsg = e?.response?.data?.message || 'Failed to update ticket';
-            Alert.alert('Error', errMsg);
+            const errMsg = e?.response?.data?.message || e?.message || 'Failed to update ticket';
+            notifyError(errMsg);
         }
     };
 
     const renderTicketItem = ({ item }) => {
         const currentStatus = STATUS_OPTIONS.find(s => s.value === item.status) || STATUS_OPTIONS[1];
         const isCreator = Number(item.allocatedBy) === Number(currentUser?.id);
-        const isAssignedToMe = Number(item.allocatedTo) === Number(currentUser?.id);
+        const assignedStaff = getTicketAssignees(item);
+        const assignedIds = assignedStaff.map(member => Number(member.id));
+        if (item.allocatedTo) assignedIds.push(Number(item.allocatedTo));
+        const isAssignedToMe = assignedIds.includes(Number(currentUser?.id));
+        const assigneeNames = assignedStaff.map(member => member.profile?.name).filter(Boolean);
 
         const isOverdue = item.dueDate && new Date(item.dueDate).setHours(0,0,0,0) < new Date().setHours(0,0,0,0) && item.status !== 'DONE';
         const isDueToday = item.dueDate && new Date(item.dueDate).setHours(0,0,0,0) === new Date().setHours(0,0,0,0) && item.status !== 'DONE';
@@ -340,29 +389,35 @@ export default function TicketScreen({ navigation, route }) {
                     </View>
                 ) : null}
 
-                <View style={[styles.cardFooter, { justifyContent: 'space-between', alignItems: 'center' }]}>
-                    <View style={{ flexDirection: 'row', gap: 8 }}>
-                        {isCreator && !item.isClosed && (
-                            <TouchableOpacity style={styles.editBtn} onPress={() => openEditModal(item)}>
-                                <Text style={styles.editBtnText}>Edit</Text>
-                            </TouchableOpacity>
-                        )}
-                        {item.attachment && (
-                            <TouchableOpacity 
-                                style={[styles.editBtn, { backgroundColor: '#ECFDF5', borderColor: '#10B981' }]} 
-                                onPress={() => {
-                                    const url = `${API_BASE_URL}${item.attachment}`;
-                                    Linking.openURL(url).catch(err => Alert.alert('Error', 'Cannot open link'));
-                                }}
-                            >
-                                <Text style={[styles.editBtnText, { color: '#10B981' }]}>View Attachment</Text>
-                            </TouchableOpacity>
-                        )}
-                    </View>
+                <View style={styles.cardFooter}>
                     <Text style={styles.allocationText}>
-                        To: <Text style={{ fontWeight: '700' }}>{item.assignee?.profile?.name || 'Staff'}</Text>
-                        {'  |  '}By: <Text style={{ fontWeight: '700' }}>{item.creator?.profile?.name || 'Admin'}</Text>
+                        To: <Text style={{ fontWeight: '700', color: '#374151' }}>{assigneeNames.join(', ') || 'Staff'}</Text>
+                        {'  |  '}By: <Text style={{ fontWeight: '700', color: '#374151' }}>{item.creator?.profile?.name || 'Admin'}</Text>
                     </Text>
+                    {((isCreator && !item.isClosed) || item.attachment) && (
+                        <View style={styles.footerActionsRow}>
+                            {isCreator && !item.isClosed && (
+                                <TouchableOpacity style={styles.editBtn} onPress={() => openEditModal(item)}>
+                                    <Text style={styles.editBtnText}>Edit</Text>
+                                </TouchableOpacity>
+                            )}
+                            {item.attachment && (
+                                <TouchableOpacity
+                                    style={[styles.editBtn, { backgroundColor: '#ECFDF5', borderColor: '#10B981' }]}
+                                    onPress={() => {
+                                        const url = String(item.attachment).startsWith('http') ? item.attachment : `${API_BASE_URL}${item.attachment}`;
+                                        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                                            window.open(url, '_blank');
+                                        } else {
+                                            Linking.openURL(url).catch(() => notifyError('Cannot open attachment'));
+                                        }
+                                    }}
+                                >
+                                    <Text style={[styles.editBtnText, { color: '#10B981' }]}>View Attachment</Text>
+                                </TouchableOpacity>
+                            )}
+                        </View>
+                    )}
                 </View>
                 {item.isClosed && (
                     <View style={{ marginTop: 10, padding: 6, backgroundColor: '#FFF1F2', borderRadius: 8, alignItems: 'center' }}>
@@ -380,6 +435,11 @@ export default function TicketScreen({ navigation, route }) {
     };
 
     const filteredTickets = tickets.filter(t => filterTab === 'ALL' || t.status === filterTab);
+    const staffSearchTerm = newStaffSearch.trim().toLowerCase();
+    const matchingStaff = staffSearchTerm.length > 0
+        ? staff.filter(member => String(member.profile?.name || 'Unknown').toLowerCase().includes(staffSearchTerm))
+        : staff;
+    const filteredStaff = matchingStaff;
 
     return (
         <SafeAreaView style={styles.screen}>
@@ -490,12 +550,13 @@ export default function TicketScreen({ navigation, route }) {
                 initialDate={selectedDate.toDate()}
             />
 
-            <ScrollView
+            <View style={styles.tabBarContainer}>
+              <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 style={styles.tabBarWrapper}
                 contentContainerStyle={styles.tabBar}
-            >
+              >
                 {STATUS_OPTIONS.map(tab => (
                     <TouchableOpacity
                         key={tab.value}
@@ -510,7 +571,9 @@ export default function TicketScreen({ navigation, route }) {
                         </Text>
                     </TouchableOpacity>
                 ))}
-            </ScrollView>            {loading && !refreshing ? (
+              </ScrollView>
+            </View>
+            {loading && !refreshing ? (
                 <ActivityIndicator size="large" color="#125EC9" style={{ marginTop: 50 }} />
             ) : (
                 <FlatList
@@ -623,16 +686,107 @@ export default function TicketScreen({ navigation, route }) {
                             </View>
 
                             <Text style={styles.label}>Allocate To</Text>
-                            <View style={styles.staffGrid}>
-                                {staff.map(s => (
-                                    <TouchableOpacity
-                                        key={s.id}
-                                        style={[styles.staffBtn, newAllocatedTo === s.id && styles.activeStaff]}
-                                        onPress={() => setNewAllocatedTo(s.id)}
-                                    >
-                                        <Text style={[styles.staffText, newAllocatedTo === s.id && styles.activeStaffText]}>{s.profile?.name || 'Unknown'}</Text>
-                                    </TouchableOpacity>
-                                ))}
+                            <View style={styles.selectedStaffList}>
+                                {staff
+                                    .filter(member => newAllocatedToIds.includes(Number(member.id)))
+                                    .map(member => (
+                                        <TouchableOpacity
+                                            key={member.id}
+                                            style={styles.selectedStaffChip}
+                                            onPress={() => setNewAllocatedToIds(ids => ids.filter(id => id !== Number(member.id)))}
+                                        >
+                                            <Text style={styles.selectedStaffText}>{member.profile?.name || 'Unknown'}  ×</Text>
+                                        </TouchableOpacity>
+                                    ))}
+                            </View>
+                            <View style={styles.staffPicker}>
+                                <View
+                                    style={styles.staffSearchBox}
+                                    onTouchStart={Platform.OS === 'web' ? undefined : () => setShowStaffDropdown(open => !open)}
+                                    onPointerDown={Platform.OS === 'web' ? () => setShowStaffDropdown(open => !open) : undefined}
+                                >
+                                    <TextInput
+                                        style={styles.staffSearchInput}
+                                        placeholder="Search staff by name"
+                                        value={newStaffSearch}
+                                        onFocus={() => setShowStaffDropdown(true)}
+                                        onChangeText={value => {
+                                            setNewStaffSearch(value);
+                                            setShowStaffDropdown(true);
+                                        }}
+                                        autoCapitalize="none"
+                                        returnKeyType="search"
+                                    />
+                                    {newStaffSearch.length > 0 && (
+                                        <TouchableOpacity
+                                            style={styles.clearStaffSearch}
+                                            onPress={() => {
+                                                setNewStaffSearch('');
+                                                setShowStaffDropdown(false);
+                                            }}
+                                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                        >
+                                            <Text style={styles.clearStaffSearchText}>×</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                </View>
+                                {showStaffDropdown && (
+                                    <View style={styles.staffResults}>
+                                        <Text style={styles.staffResultsTitle}>
+                                            {matchingStaff.length} {matchingStaff.length === 1 ? 'staff member' : 'staff members'}
+                                        </Text>
+                                        {filteredStaff.length > 0 ? (
+                                            <ScrollView
+                                                style={styles.staffResultsList}
+                                                nestedScrollEnabled
+                                                keyboardShouldPersistTaps="handled"
+                                            >
+                                                {filteredStaff.map(member => {
+                                                    const isSelected = newAllocatedToIds.includes(Number(member.id));
+                                                    const memberName = String(member.profile?.name || 'Unknown');
+                                                    const subtitle = [member.profile?.designation, member.profile?.department]
+                                                        .filter(Boolean)
+                                                        .join(' · ');
+                                                    return (
+                                                        <TouchableOpacity
+                                                            key={member.id}
+                                                            style={[styles.staffResult, isSelected && styles.activeStaffResult]}
+                                                            onPress={() => {
+                                                                const memberId = Number(member.id);
+                                                                setNewAllocatedToIds(ids => isSelected
+                                                                    ? ids.filter(id => id !== memberId)
+                                                                    : [...ids, memberId]);
+                                                            }}
+                                                        >
+                                                            <View style={[styles.staffAvatar, isSelected && styles.activeStaffAvatar]}>
+                                                                <Text style={[styles.staffAvatarText, isSelected && styles.activeStaffResultText]}>
+                                                                    {memberName.charAt(0).toUpperCase()}
+                                                                </Text>
+                                                            </View>
+                                                            <View style={styles.staffResultInfo}>
+                                                                <Text style={[styles.staffResultText, isSelected && styles.activeStaffResultText]}>
+                                                                    {memberName}
+                                                                </Text>
+                                                                {!!subtitle && <Text style={styles.staffResultSubtitle}>{subtitle}</Text>}
+                                                            </View>
+                                                            <View style={[styles.staffCheck, isSelected && styles.activeStaffCheck]}>
+                                                                {isSelected && <Text style={styles.staffCheckText}>✓</Text>}
+                                                            </View>
+                                                        </TouchableOpacity>
+                                                    );
+                                                })}
+                                            </ScrollView>
+                                        ) : (
+                                            <Text style={styles.noStaffResults}>No staff found. Try another name.</Text>
+                                        )}
+                                        <TouchableOpacity
+                                            style={styles.staffDropdownDone}
+                                            onPress={() => setShowStaffDropdown(false)}
+                                        >
+                                            <Text style={styles.staffDropdownDoneText}>Done</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                )}
                             </View>
 
                             <Text style={styles.label}>Due Date</Text>
@@ -646,17 +800,26 @@ export default function TicketScreen({ navigation, route }) {
                             </TouchableOpacity>
 
                             {showDatePicker && (
-                                <DateTimePicker
-                                    value={newDueDate || new Date()}
-                                    mode="date"
-                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                    onChange={(event, selectedDate) => {
-                                        setShowDatePicker(false);
-                                        if (selectedDate) {
-                                            setNewDueDate(selectedDate);
-                                        }
-                                    }}
-                                />
+                                Platform.OS === 'web' ? (
+                                    <CustomDatePicker
+                                        visible={showDatePicker}
+                                        initialDate={newDueDate || new Date()}
+                                        onClose={() => setShowDatePicker(false)}
+                                        onSelect={(d) => d && setNewDueDate(d)}
+                                    />
+                                ) : (
+                                    <DateTimePicker
+                                        value={newDueDate || new Date()}
+                                        mode="date"
+                                        display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                        onChange={(event, selectedDate) => {
+                                            setShowDatePicker(false);
+                                            if (selectedDate) {
+                                                setNewDueDate(selectedDate);
+                                            }
+                                        }}
+                                    />
+                                )
                             )}
                         </ScrollView>
 
@@ -689,7 +852,12 @@ export default function TicketScreen({ navigation, route }) {
 
                                     <View style={styles.detailMeta}>
                                         <Text style={styles.metaLabel}>Assigned By: <Text style={styles.metaValue}>{selectedTicket.creator?.profile?.name || '-'}</Text></Text>
-                                        <Text style={styles.metaLabel}>Assigned To: <Text style={styles.metaValue}>{selectedTicket.assignee?.profile?.name || '-'}</Text></Text>
+                                        <Text style={styles.metaLabel}>Assigned To: <Text style={styles.metaValue}>
+                                            {getTicketAssignees(selectedTicket)
+                                                .map(member => member.profile?.name)
+                                                .filter(Boolean)
+                                                .join(', ') || '-'}
+                                        </Text></Text>
                                         {selectedTicket.updater && (
                                             <Text style={styles.metaLabel}>Last Updated By: <Text style={styles.metaValue}>{selectedTicket.updater?.profile?.name || '-'}</Text></Text>
                                         )}
@@ -920,11 +1088,17 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         fontSize: 12,
     },
-    tabBarWrapper: {
+    tabBarContainer: {
         backgroundColor: '#fff',
         borderBottomWidth: 1,
         borderBottomColor: '#F3F4F6',
+        flexShrink: 0,
+        height: 52,
+        justifyContent: 'center',
+    },
+    tabBarWrapper: {
         flexGrow: 0,
+        height: 52,
     },
     tabBar: {
         flexDirection: 'row',
@@ -936,6 +1110,7 @@ const styles = StyleSheet.create({
     tab: {
         paddingVertical: 7,
         paddingHorizontal: 14,
+        minHeight: 34,
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: 10,
@@ -944,7 +1119,7 @@ const styles = StyleSheet.create({
         borderColor: '#E5E7EB',
     },
     activeTab: { backgroundColor: '#125EC9', borderColor: '#125EC9' },
-    tabText: { fontSize: 11, fontWeight: '700', color: '#6B7280', textTransform: 'uppercase' },
+    tabText: { fontSize: 11, lineHeight: 15, fontWeight: '700', color: '#6B7280', textTransform: 'uppercase', includeFontPadding: false },
     activeTabText: { color: '#fff' },
 
     list: { padding: 16 },
@@ -959,7 +1134,7 @@ const styles = StyleSheet.create({
         shadowRadius: 8,
         shadowOffset: { width: 0, height: 2 },
     },
-    cardHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
+    cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
     priorityBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
     priorityText: { fontSize: 10, fontWeight: '800', color: '#4B5563' },
     statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
@@ -983,7 +1158,8 @@ const styles = StyleSheet.create({
 
     timestampText: { fontSize: 10, color: '#9CA3AF', marginBottom: 8, fontStyle: 'italic' },
 
-    cardFooter: { flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: '#F3F4F6', paddingTop: 12 },
+    cardFooter: { flexDirection: 'column', borderTopWidth: 1, borderTopColor: '#F3F4F6', paddingTop: 10, gap: 8 },
+    footerActionsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
     allocationText: { fontSize: 11, color: '#9CA3AF' },
 
     modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
@@ -1006,11 +1182,32 @@ const styles = StyleSheet.create({
     optionText: { fontSize: 12, fontWeight: '700', color: '#6B7280' },
     activeOptionText: { color: '#125EC9' },
 
-    staffGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 20 },
-    staffBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: '#F3F4F6', backgroundColor: '#F9FAFB' },
-    activeStaff: { backgroundColor: '#125EC9', borderColor: '#125EC9' },
-    staffText: { fontSize: 12, fontWeight: '600', color: '#4B5563' },
-    activeStaffText: { color: '#fff' },
+    selectedStaffList: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
+    selectedStaffChip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 16, backgroundColor: '#EBF3FF' },
+    selectedStaffText: { fontSize: 11, fontWeight: '700', color: '#125EC9' },
+    staffPicker: { position: 'relative', zIndex: 5, marginBottom: 20 },
+    staffSearchBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F9FAFB', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 12 },
+    staffSearchInput: { flex: 1, padding: 12, fontSize: 14 },
+    clearStaffSearch: { paddingHorizontal: 12, paddingVertical: 6 },
+    clearStaffSearchText: { color: '#6B7280', fontSize: 20, lineHeight: 22 },
+    staffResults: { position: 'absolute', top: 48, left: 0, right: 0, zIndex: 20, elevation: 10, maxHeight: 250, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 12, overflow: 'hidden', shadowColor: '#111827', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.16, shadowRadius: 12 },
+    staffResultsTitle: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6, color: '#6B7280', fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
+    staffResultsList: { maxHeight: 204 },
+    staffResult: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#F3F4F6', gap: 10 },
+    activeStaffResult: { backgroundColor: '#F3F8FF' },
+    staffAvatar: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#EEF2FF', alignItems: 'center', justifyContent: 'center' },
+    activeStaffAvatar: { backgroundColor: '#DCEBFF' },
+    staffAvatarText: { fontSize: 12, fontWeight: '800', color: '#125EC9' },
+    staffResultInfo: { flex: 1 },
+    staffResultText: { fontSize: 12, fontWeight: '600', color: '#4B5563' },
+    activeStaffResultText: { color: '#125EC9' },
+    staffResultSubtitle: { marginTop: 2, color: '#9CA3AF', fontSize: 10 },
+    staffCheck: { width: 20, height: 20, borderRadius: 10, borderWidth: 1, borderColor: '#D1D5DB', alignItems: 'center', justifyContent: 'center' },
+    activeStaffCheck: { backgroundColor: '#125EC9', borderColor: '#125EC9' },
+    staffCheckText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+    noStaffResults: { paddingHorizontal: 12, paddingVertical: 14, color: '#9CA3AF', fontSize: 12 },
+    staffDropdownDone: { alignItems: 'center', paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F3F4F6' },
+    staffDropdownDoneText: { color: '#125EC9', fontSize: 12, fontWeight: '800' },
 
     modalFooter: { flexDirection: 'row', gap: 12, marginTop: 10 },
     cancelBtn: { flex: 1, paddingVertical: 14, alignItems: 'center', borderRadius: 16 },

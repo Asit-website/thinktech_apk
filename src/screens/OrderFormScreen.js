@@ -31,8 +31,46 @@ export default function OrderFormScreen() {
   const assignedJobId = route.params?.assignedJobId ? Number(route.params.assignedJobId) : null;
   const [clientId, setClientId] = useState(null);
   const [clientPickerVisible, setClientPickerVisible] = useState(false);
-  const [clientOptions, setClientOptions] = useState([]); // [{id,name,phone,clientType,location}]
+  const [clientOptions, setClientOptions] = useState([]); // [{id,name,phone,clientType,location,dealers}]
   const [loadingClients, setLoadingClients] = useState(false);
+  const [jobClientDealers, setJobClientDealers] = useState([]);
+  const [dealerPickerVisible, setDealerPickerVisible] = useState(false);
+  const [dealerSearch, setDealerSearch] = useState('');
+
+  const dealerOptions = useMemo(() => {
+    const cleanName = String(clientName || '').trim().toLowerCase();
+    const matchedClient =
+      (clientId && clientOptions.find((c) => Number(c.id) === Number(clientId))) ||
+      (cleanName && clientOptions.find((c) => String(c.name || '').trim().toLowerCase() === cleanName)) ||
+      null;
+
+    const list = Array.isArray(matchedClient?.dealers) && matchedClient.dealers.length > 0
+      ? matchedClient.dealers
+      : jobClientDealers;
+
+    if (Array.isArray(list) && list.length > 0) {
+      return list;
+    }
+
+    const seen = new Set();
+    const fallback = [];
+    clientOptions.forEach((c) => {
+      (Array.isArray(c.dealers) ? c.dealers : []).forEach((d) => {
+        const clean = String(d || '').trim();
+        if (clean && !seen.has(clean.toLowerCase())) {
+          seen.add(clean.toLowerCase());
+          fallback.push(clean);
+        }
+      });
+    });
+    return fallback;
+  }, [clientId, clientName, clientOptions, jobClientDealers]);
+
+  const filteredDealerOptions = useMemo(() => {
+    const q = String(dealerSearch || '').trim().toLowerCase();
+    if (!q) return dealerOptions;
+    return dealerOptions.filter((d) => String(d || '').toLowerCase().includes(q));
+  }, [dealerOptions, dealerSearch]);
   const webFileInputRef = React.useRef(null);
 
   const totals = useMemo(() => {
@@ -111,9 +149,11 @@ export default function OrderFormScreen() {
 
   const filteredMasterProducts = useMemo(() => {
     if (!productSearch.trim()) return masterProducts;
-    const s = productSearch.toLowerCase();
+    const s = productSearch.trim().toLowerCase();
     return masterProducts.filter((p) =>
-      p.name?.toLowerCase().includes(s) || p.size?.toLowerCase().includes(s)
+      p.name?.toLowerCase().includes(s) ||
+      p.size?.toLowerCase().includes(s) ||
+      String(p.defaultPrice ?? '').toLowerCase().includes(s)
     );
   }, [masterProducts, productSearch]);
 
@@ -224,6 +264,25 @@ export default function OrderFormScreen() {
   React.useEffect(() => {
     let active = true;
     loadMasterProducts(); // Auto-load products on mount
+    (async () => {
+      try {
+        const res = await listMyClients();
+        if (active && Array.isArray(res?.clients)) {
+          setClientOptions(
+            res.clients
+              .map((c) => ({
+                id: c.id || null,
+                name: c.name || 'Client',
+                phone: c.phone || '',
+                clientType: c.clientType || '',
+                location: c.location || '',
+                dealers: Array.isArray(c.dealers) ? c.dealers : [],
+              }))
+              .filter((c) => c.id)
+          );
+        }
+      } catch (_) { }
+    })();
     if (!assignedJobId) return () => { active = false; };
     (async () => {
       try {
@@ -233,6 +292,10 @@ export default function OrderFormScreen() {
           setClientId(c.id || null);
           if (c.name) setClientName(c.name);
           if (c.phone) setPhone(c.phone);
+          if (Array.isArray(c.dealers)) {
+            setJobClientDealers(c.dealers);
+            if (c.dealers.length === 1) setDealerName(c.dealers[0]);
+          }
           if (c.location) setRemarks((r) => r);
         }
       } catch (_) { }
@@ -253,6 +316,7 @@ export default function OrderFormScreen() {
         phone: c.phone || '',
         clientType: c.clientType || '',
         location: c.location || '',
+        dealers: Array.isArray(c.dealers) ? c.dealers : [],
       })).filter((c) => c.id);
       setClientOptions(opts);
     } catch (_) { }
@@ -260,9 +324,16 @@ export default function OrderFormScreen() {
   };
 
   const onSelectClient = (c) => {
+    const nextDealers = Array.isArray(c.dealers) ? c.dealers : [];
     setClientId(c.id);
     setClientName(c.name || '');
     setPhone(c.phone || '');
+    setJobClientDealers(nextDealers);
+    if (dealerName && !nextDealers.includes(dealerName)) {
+      setDealerName(nextDealers.length === 1 ? nextDealers[0] : '');
+    } else if (!dealerName && nextDealers.length === 1) {
+      setDealerName(nextDealers[0]);
+    }
     setClientPickerVisible(false);
   };
 
@@ -429,20 +500,31 @@ export default function OrderFormScreen() {
           </View>
 
           {/* Product Info */}
-          <View style={{ backgroundColor: '#FFFFFF', padding: 12, marginBottom: 12 }}>
-            <Text style={{ color: '#1F2937', fontFamily: 'Inter_600SemiBold', fontSize: 12, marginBottom: 10 }}>Products info</Text>
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', padding: 12, marginBottom: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <Text style={{ color: '#1F2937', fontFamily: 'Inter_600SemiBold', fontSize: 12 }}>
+                Products / Items ({products.length})
+              </Text>
+              <TouchableOpacity onPress={addProduct} style={{ backgroundColor: '#125EC9', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6 }}>
+                <Text style={{ color: '#FFFFFF', fontFamily: 'Inter_500Medium', fontSize: 11 }}>+ Add Manual Product</Text>
+              </TouchableOpacity>
+            </View>
 
             {/* Master Product Selection Section */}
-            <View style={{ marginBottom: 16 }}>
+            <View style={{ marginBottom: 12 }}>
               <Text style={{ color: '#6B7280', fontFamily: 'Inter_500Medium', fontSize: 11, marginBottom: 6 }}>Select Product from Master List</Text>
               <TouchableOpacity
-                onPress={() => setShowMasterModal(true)}
+                onPress={() => {
+                  setProductSearch('');
+                  setShowMasterModal(true);
+                  if (masterProducts.length === 0) loadMasterProducts();
+                }}
                 style={{
                   backgroundColor: '#F3F4F6',
                   borderRadius: 8,
                   borderWidth: 1,
                   borderColor: '#E6EEFF',
-                  paddingVertical: 13,
+                  paddingVertical: 12,
                   paddingHorizontal: 12,
                   flexDirection: 'row',
                   alignItems: 'center',
@@ -457,62 +539,112 @@ export default function OrderFormScreen() {
             </View>
 
             {products.length === 0 ? (
-              <View style={{ paddingVertical: 12 }}>
-                <Text style={{ color: '#6B7280', fontFamily: 'Inter_400Regular', fontSize: 12, marginBottom: 10 }}>No products added to this order.</Text>
-                <View style={{ alignItems: 'flex-start' }}>
-                  <TouchableOpacity onPress={addProduct} style={{ backgroundColor: '#125EC9', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 6 }}>
-                    <Text style={{ color: '#FFFFFF', fontFamily: 'Inter_400Regular', fontSize: 12 }}>+ Add Manual Product</Text>
-                  </TouchableOpacity>
-                </View>
+              <View style={{ paddingVertical: 16, alignItems: 'center' }}>
+                <Text style={{ color: '#9CA3AF', fontFamily: 'Inter_400Regular', fontSize: 12 }}>
+                  No products added yet. Choose from Master List or Add Manual Product.
+                </Text>
               </View>
             ) : (
-              <View style={{ alignItems: 'flex-end', marginBottom: 10 }}>
-                <TouchableOpacity onPress={addProduct} style={{ backgroundColor: '#125EC9', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 6 }}>
-                  <Text style={{ color: '#FFFFFF', fontFamily: 'Inter_400Regular', fontSize: 12 }}>+ Add Manual Product</Text>
-                </TouchableOpacity>
+              <View style={{ width: '100%', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, overflow: 'hidden' }}>
+                {/* Table Header */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#F8FAFC', borderBottomWidth: 1, borderBottomColor: '#E5E7EB', paddingVertical: 8, paddingHorizontal: 6 }}>
+                  <Text style={{ flex: 1, color: '#374151', fontFamily: 'Inter_600SemiBold', fontSize: 10 }}>Item Name</Text>
+                  <Text style={{ width: 46, color: '#374151', fontFamily: 'Inter_600SemiBold', fontSize: 10 }}>Size</Text>
+                  <Text style={{ width: 38, color: '#374151', fontFamily: 'Inter_600SemiBold', fontSize: 10, textAlign: 'center' }}>Qty</Text>
+                  <Text style={{ width: 52, color: '#374151', fontFamily: 'Inter_600SemiBold', fontSize: 10, textAlign: 'center' }}>Rate</Text>
+                  <Text style={{ width: 56, color: '#374151', fontFamily: 'Inter_600SemiBold', fontSize: 10, textAlign: 'right' }}>Amount</Text>
+                  <View style={{ width: 24 }} />
+                </View>
+
+                {/* Table Rows */}
+                {products.map((p, idx) => {
+                  const amount = (Number(p.qty) || 0) * (Number(p.price) || 0);
+                  return (
+                    <View
+                      key={p.id}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        paddingVertical: 8,
+                        paddingHorizontal: 6,
+                        backgroundColor: '#FFFFFF',
+                        borderBottomWidth: idx === products.length - 1 ? 0 : 1,
+                        borderBottomColor: '#F3F4F6',
+                      }}
+                    >
+                      <Text style={{ flex: 1, color: '#111827', fontFamily: 'Inter_500Medium', fontSize: 11, paddingRight: 4 }} numberOfLines={2}>
+                        {p.name}
+                      </Text>
+                      <Text style={{ width: 46, color: '#4B5563', fontFamily: 'Inter_400Regular', fontSize: 10, paddingRight: 4 }} numberOfLines={1}>
+                        {p.size || 'Std'}
+                      </Text>
+                      <View style={{ width: 38, paddingRight: 4 }}>
+                        <TextInput
+                          value={String(p.qty ?? '')}
+                          onChangeText={(v) => updateProduct(p.id, 'qty', v.replace(/[^0-9]/g, ''))}
+                          onBlur={() => {
+                            if (!p.qty || Number(p.qty) < 1) updateProduct(p.id, 'qty', '1');
+                          }}
+                          keyboardType="numeric"
+                          style={{
+                            borderWidth: 1,
+                            borderColor: '#D1D5DB',
+                            borderRadius: 6,
+                            paddingHorizontal: 2,
+                            paddingVertical: 2,
+                            fontSize: 11,
+                            color: '#111827',
+                            backgroundColor: '#FFFFFF',
+                            textAlign: 'center',
+                            height: 28,
+                            outlineStyle: 'none',
+                            outlineWidth: 0,
+                            outlineColor: 'transparent',
+                          }}
+                        />
+                      </View>
+                      <View style={{ width: 52, paddingRight: 4 }}>
+                        <TextInput
+                          value={String(p.price ?? '')}
+                          onChangeText={(v) => updateProduct(p.id, 'price', v.replace(/[^0-9.]/g, ''))}
+                          onBlur={() => {
+                            if (p.price === '' || p.price === null || p.price === undefined) updateProduct(p.id, 'price', '0');
+                          }}
+                          keyboardType="numeric"
+                          style={{
+                            borderWidth: 1,
+                            borderColor: '#D1D5DB',
+                            borderRadius: 6,
+                            paddingHorizontal: 2,
+                            paddingVertical: 2,
+                            fontSize: 11,
+                            color: '#111827',
+                            backgroundColor: '#FFFFFF',
+                            textAlign: 'center',
+                            height: 28,
+                            outlineStyle: 'none',
+                            outlineWidth: 0,
+                            outlineColor: 'transparent',
+                          }}
+                        />
+                      </View>
+                      <Text style={{ width: 56, color: '#111827', fontFamily: 'Inter_700Bold', fontSize: 11, textAlign: 'right' }} numberOfLines={1}>
+                        ₹{amount.toLocaleString('en-IN')}
+                      </Text>
+                      <View style={{ width: 24, alignItems: 'flex-end' }}>
+                        <TouchableOpacity
+                          onPress={() => removeProduct(p.id)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          style={{ width: 20, height: 20, borderRadius: 5, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', alignItems: 'center', justifyContent: 'center' }}
+                        >
+                          <Text style={{ color: '#DC2626', fontSize: 10, fontFamily: 'Inter_600SemiBold' }}>✕</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })}
               </View>
             )}
-
-            {products.map((p) => {
-              const amount = (Number(p.qty) || 0) * (Number(p.price) || 0);
-              return (
-                <View key={p.id} style={{ borderTopWidth: 1, borderColor: '#E5E7EB', paddingTop: 10, marginTop: 8 }}>
-                  {/* Header: icon + name on left, Value label on right */}
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Image source={require('../assets/seam.png')} style={{ width: 16, height: 16, marginRight: 6 }} />
-                      <Text style={{ color: '#111827', fontFamily: 'Inter_600SemiBold', fontSize: 12 }}>{p.name}</Text>
-                    </View>
-                    <TouchableOpacity onPress={() => removeProduct(p.id)} style={{ paddingHorizontal: 4 }}>
-                      <Text style={{ color: '#DC2626', fontFamily: 'Inter_500Medium', fontSize: 11 }}>Remove</Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Rows: label left, value right */}
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 15, marginTop: 20 }}>
-                    <Text style={{ color: '#454545', fontFamily: 'Inter_400Regular', fontSize: 12 }}>Product size</Text>
-                    <Text style={{ color: '#454545', fontFamily: 'Inter_400Medium', fontSize: 12, minWidth: 80, textAlign: 'right' }}>{p.size}</Text>
-                  </View>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 15 }}>
-                    <Text style={{ color: '#454545', fontFamily: 'Inter_400Regular', fontSize: 12 }}>Product qty</Text>
-                    <Text style={{ color: '#454545', fontFamily: 'Inter_400Medium', fontSize: 12, minWidth: 80, textAlign: 'right' }}>{p.qty}</Text>
-                  </View>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 }}>
-                    <Text style={{ color: '#454545', fontFamily: 'Inter_400Regular', fontSize: 12 }}>Product rate</Text>
-                    <Text style={{ color: '#454545', fontFamily: 'Inter_400Medium', fontSize: 12, textAlign: 'right' }}>₹ {p.price}</Text>
-                  </View>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 }}>
-                    <Text style={{ color: '#454545', fontFamily: 'Inter_400Regular', fontSize: 12 }}>Product amount</Text>
-                    <Text style={{ color: '#454545', fontFamily: 'Inter_400SemiBold', fontSize: 12, minWidth: 80, textAlign: 'right' }}>₹ {amount}</Text>
-                  </View>
-                  <View style={{ alignItems: 'flex-end', marginTop: 4 }}>
-                    <TouchableOpacity onPress={addProduct} style={{ backgroundColor: '#125EC9', paddingVertical: 4, paddingHorizontal: 10, borderRadius: 6 }}>
-                      <Text style={{ color: '#FFFFFF', fontFamily: 'Inter_400Regular', fontSize: 10 }}>+ Add Product</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              );
-            })}
           </View>
 
           {/* Totals (divider only, not boxed) */}
@@ -583,13 +715,54 @@ export default function OrderFormScreen() {
 
           <View style={{ backgroundColor: '#FFFFFF', borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', padding: 12, marginBottom: 12 }}>
             <Text style={{ color: '#1F2937', fontFamily: 'Inter_600SemiBold', fontSize: 12, marginBottom: 8 }}>Dealer Name</Text>
-            <TextInput
-              value={dealerName}
-              onChangeText={setDealerName}
-              placeholder="Enter dealer name..."
-              placeholderTextColor="#9CA3AF"
-              style={{ backgroundColor: '#F3F4F6', borderWidth: 1, borderColor: '#E6EEFF', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, color: '#111827', outlineStyle: 'none', outlineWidth: 0, outlineColor: 'transparent' }}
-            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View
+                style={{
+                  flex: 1,
+                  backgroundColor: '#F3F4F6',
+                  borderWidth: 1,
+                  borderColor: '#E6EEFF',
+                  borderRadius: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                }}
+              >
+                <TextInput
+                  value={dealerName}
+                  onChangeText={setDealerName}
+                  placeholder={dealerOptions.length > 0 ? 'Select or type dealer (optional)' : 'Type dealer name (optional)'}
+                  placeholderTextColor="#9CA3AF"
+                  style={{
+                    flex: 1,
+                    color: '#111827',
+                    fontFamily: 'Inter_400Regular',
+                    fontSize: 13,
+                    outlineStyle: 'none',
+                    outlineWidth: 0,
+                    outlineColor: 'transparent',
+                  }}
+                />
+                <TouchableOpacity
+                  onPress={() => {
+                    setDealerSearch('');
+                    setDealerPickerVisible(true);
+                  }}
+                  style={{ marginLeft: 8, backgroundColor: '#E0ECFF', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 6 }}
+                >
+                  <Text style={{ color: '#1D4ED8', fontFamily: 'Inter_500Medium', fontSize: 11 }}>Pick ▾</Text>
+                </TouchableOpacity>
+              </View>
+              {dealerName ? (
+                <TouchableOpacity
+                  onPress={() => setDealerName('')}
+                  style={{ paddingHorizontal: 10, paddingVertical: 10, borderRadius: 8, backgroundColor: '#FEE2E2' }}
+                >
+                  <Text style={{ color: '#DC2626', fontFamily: 'Inter_600SemiBold', fontSize: 12 }}>Clear</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
 
           <TouchableOpacity onPress={onSubmit} disabled={submitting} style={{ backgroundColor: '#125ec9', paddingVertical: 14, borderRadius: 8, alignItems: 'center', opacity: submitting ? 0.7 : 1, marginTop: 16 }}>
@@ -624,7 +797,7 @@ export default function OrderFormScreen() {
                 {loadingMaster && <ActivityIndicator color="#125EC9" style={{ marginVertical: 20 }} />}
 
                 {!loadingMaster && (
-                  <ScrollView style={{ minHeight: 100 }}>
+                  <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 360, minHeight: 100 }}>
                     {filteredMasterProducts.length === 0 ? (
                       <View style={{ padding: 40, alignItems: 'center' }}>
                         <Text style={{ color: '#9CA3AF' }}>No products found</Text>
@@ -689,8 +862,33 @@ export default function OrderFormScreen() {
 
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: '#6B7280', fontFamily: 'Inter_500Medium', fontSize: 11, marginBottom: 4 }}>Rate (₹)</Text>
-                    <View style={{ backgroundColor: '#FFFFFF', borderRadius: 8, borderWidth: 1, borderColor: '#c4c4c4', paddingVertical: 10, paddingHorizontal: 12, height: 34, justifyContent: 'center' }}>
-                      <TextInput value={String(newProd.price)} onChangeText={(v) => setNewProd((p) => ({ ...p, price: v.replace(/[^0-9]/g, '') }))} keyboardType="numeric" placeholder="₹" placeholderTextColor="#9CA3AF" style={{ color: '#454545', fontSize: 12, outlineStyle: 'none' }} />
+                    <View style={{ backgroundColor: '#FFFFFF', borderRadius: 8, borderWidth: 1, borderColor: '#c4c4c4', paddingHorizontal: 10, height: 40, justifyContent: 'center' }}>
+                      <TextInput
+                        value={String(newProd.price)}
+                        onChangeText={(value) => {
+                          const cleanValue = value.replace(/[^0-9.]/g, '');
+                          const decimalIndex = cleanValue.indexOf('.');
+                          const price = decimalIndex === -1
+                            ? cleanValue
+                            : `${cleanValue.slice(0, decimalIndex + 1)}${cleanValue.slice(decimalIndex + 1).replace(/\./g, '')}`;
+                          setNewProd((product) => ({ ...product, price }));
+                        }}
+                        keyboardType="decimal-pad"
+                        placeholder="₹"
+                        placeholderTextColor="#9CA3AF"
+                        style={{
+                          flex: 1,
+                          width: '100%',
+                          height: 38,
+                          padding: 0,
+                          includeFontPadding: false,
+                          textAlignVertical: 'center',
+                          color: '#111827',
+                          fontFamily: 'Inter_400Regular',
+                          fontSize: 14,
+                          outlineStyle: 'none',
+                        }}
+                      />
                     </View>
                   </View>
                 </View>
@@ -715,6 +913,87 @@ export default function OrderFormScreen() {
           initialDate={orderDate}
         />
       )}
+
+      {/* Dealer Picker Modal */}
+      {dealerPickerVisible ? (
+        <Modal transparent animationType="fade" visible onRequestClose={() => setDealerPickerVisible(false)}>
+          <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center', padding: 20 }} onPress={() => setDealerPickerVisible(false)}>
+            <Pressable style={{ width: '100%', maxWidth: 360, backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden' }} onPress={(e) => e.stopPropagation()}>
+              <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#E5E7EB', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={{ color: '#111827', fontFamily: 'Inter_600SemiBold', fontSize: 14 }}>Select Dealer</Text>
+                <TouchableOpacity onPress={() => setDealerPickerVisible(false)}><Text style={{ color: '#6B7280', fontSize: 18 }}>✕</Text></TouchableOpacity>
+              </View>
+              <View style={{ padding: 12 }}>
+                <View style={{ backgroundColor: '#F9FAFB', borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', paddingHorizontal: 12, marginBottom: 10 }}>
+                  <TextInput
+                    value={dealerSearch}
+                    onChangeText={setDealerSearch}
+                    placeholder="Search or type dealer..."
+                    placeholderTextColor="#9CA3AF"
+                    style={{ height: 40, fontSize: 13, color: '#111827', outlineStyle: 'none', outlineWidth: 0, outlineColor: 'transparent' }}
+                  />
+                </View>
+                <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 280 }}>
+                  {dealerSearch.trim() && !dealerOptions.some((d) => String(d).trim().toLowerCase() === dealerSearch.trim().toLowerCase()) ? (
+                    <TouchableOpacity
+                      onPress={() => {
+                        setDealerName(dealerSearch.trim());
+                        setDealerPickerVisible(false);
+                        setDealerSearch('');
+                      }}
+                      style={{
+                        paddingVertical: 12,
+                        paddingHorizontal: 10,
+                        borderBottomWidth: 1,
+                        borderBottomColor: '#E5E7EB',
+                        backgroundColor: '#F0FDF4',
+                        borderRadius: 6,
+                        marginBottom: 4,
+                      }}
+                    >
+                      <Text style={{ color: '#15803D', fontFamily: 'Inter_600SemiBold', fontSize: 13 }}>
+                        Use "{dealerSearch.trim()}"
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {filteredDealerOptions.length === 0 ? (
+                    <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+                      <Text style={{ color: '#6B7280', fontFamily: 'Inter_400Regular', fontSize: 13 }}>
+                        {dealerOptions.length === 0 ? 'No saved dealers for this client — type above to add' : 'No matching dealers'}
+                      </Text>
+                    </View>
+                  ) : (
+                    filteredDealerOptions.map((d, idx) => (
+                      <TouchableOpacity
+                        key={`${d}-${idx}`}
+                        onPress={() => {
+                          setDealerName(d);
+                          setDealerPickerVisible(false);
+                          setDealerSearch('');
+                        }}
+                        style={{
+                          paddingVertical: 12,
+                          paddingHorizontal: 10,
+                          borderBottomWidth: 1,
+                          borderBottomColor: '#E5E7EB',
+                          backgroundColor: dealerName === d ? '#EFF6FF' : '#fff',
+                          borderRadius: 6,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <Text style={{ color: dealerName === d ? '#1D4ED8' : '#111827', fontFamily: dealerName === d ? 'Inter_600SemiBold' : 'Inter_500Medium', fontSize: 13 }}>{d}</Text>
+                        {dealerName === d ? <Text style={{ color: '#1D4ED8', fontSize: 13 }}>✓</Text> : null}
+                      </TouchableOpacity>
+                    ))
+                  )}
+                </ScrollView>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
 
       {/* Client Picker Modal */}
       {clientPickerVisible ? (

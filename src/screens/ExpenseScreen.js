@@ -17,6 +17,8 @@ function formatLocalDateKey(val) {
   return `${y}-${m}-${day}`;
 }
 
+const DEFAULT_EXPENSE_TYPES = ['Travel', 'Food', 'Office Supplies', 'Fuel', 'Accommodation', 'Communication', 'Other'];
+
 export default function ExpenseScreen() {
   const navigation = useNavigation();
   const webFileInputRef = React.useRef(null);
@@ -55,8 +57,11 @@ export default function ExpenseScreen() {
   const [editingClaim, setEditingClaim] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [globalDescription, setGlobalDescription] = useState('');
-  const [expenseTypes, setExpenseTypes] = useState(['Travel','Food','Office Supplies','Fuel','Accommodation','Communication','Other']);
+  const [expenseTypes, setExpenseTypes] = useState(DEFAULT_EXPENSE_TYPES);
+  const [customExpenseTypes, setCustomExpenseTypes] = useState([]);
   const [newTypeName, setNewTypeName] = useState('');
+  const [editingExpenseType, setEditingExpenseType] = useState(null);
+  const [editedExpenseTypeName, setEditedExpenseTypeName] = useState('');
 
   // Dynamic rows state
   const [expenses, setExpenses] = useState([{ expenseType: 'Travel', amount: '', billNumber: '', description: '', attachment: null, travelFrom: '', travelTo: '', mode: 'Car' }]);
@@ -71,6 +76,42 @@ export default function ExpenseScreen() {
       return copy;
     });
   }, []);
+
+  const addCustomExpenseType = () => {
+    const typeName = newTypeName.trim();
+    if (!typeName) return;
+    if (expenseTypes.some(type => type.toLowerCase() === typeName.toLowerCase())) {
+      notifyError('This expense type already exists');
+      return;
+    }
+    setExpenseTypes(previous => [...previous, typeName]);
+    setCustomExpenseTypes(previous => [...previous, typeName]);
+    if (activeTypeIndex !== null) {
+      updateExpenseField(activeTypeIndex, 'expenseType', typeName);
+    }
+    setNewTypeName('');
+    setShowTypePicker(false);
+  };
+
+  const saveExpenseTypeRename = () => {
+    const oldName = editingExpenseType;
+    const newName = editedExpenseTypeName.trim();
+    if (!newName) {
+      notifyError('Enter an expense type name');
+      return;
+    }
+    if (expenseTypes.some(type => type.toLowerCase() === newName.toLowerCase() && type !== oldName)) {
+      notifyError('This expense type already exists');
+      return;
+    }
+    setExpenseTypes(previous => previous.map(type => type === oldName ? newName : type));
+    setCustomExpenseTypes(previous => previous.map(type => type === oldName ? newName : type));
+    setExpenses(previous => previous.map(item => (
+      item.expenseType === oldName ? { ...item, expenseType: newName } : item
+    )));
+    setEditingExpenseType(null);
+    setEditedExpenseTypeName('');
+  };
 
   const addExpenseRow = () => {
     setExpenses(prev => [...prev, { expenseType: 'Travel', amount: '', billNumber: '', description: '', attachment: null, travelFrom: '', travelTo: '', mode: 'Car' }]);
@@ -159,6 +200,13 @@ export default function ExpenseScreen() {
     }
 
     setExpenses(itemsList);
+    const existingCustomTypes = itemsList
+      .map(item => item.expenseType)
+      .filter(type => type && !DEFAULT_EXPENSE_TYPES.includes(type));
+    if (existingCustomTypes.length) {
+      setCustomExpenseTypes(previous => [...new Set([...previous, ...existingCustomTypes])]);
+      setExpenseTypes(previous => [...new Set([...previous, ...existingCustomTypes])]);
+    }
     setView('add');
   };
 
@@ -970,26 +1018,61 @@ export default function ExpenseScreen() {
             />
 
             <Modal visible={showTypePicker} transparent animationType="fade" onRequestClose={() => setShowTypePicker(false)}>
-              <TouchableOpacity style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'center', alignItems: 'center' }} activeOpacity={1} onPress={() => setShowTypePicker(false)}>
+              <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+                <TouchableOpacity
+                  style={[StyleSheet.absoluteFillObject, { backgroundColor: 'rgba(0,0,0,0.3)' }]}
+                  activeOpacity={1}
+                  onPress={() => setShowTypePicker(false)}
+                />
                 <View style={{ width: '85%', backgroundColor: '#fff', borderRadius: 12, padding: 16, maxHeight: '60%' }}>
                   <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 15, color: '#1F2937', marginBottom: 12 }}>Select Expense Type</Text>
                   <ScrollView style={{ maxHeight: '75%' }}>
                     {expenseTypes.map((opt) => (
-                      <TouchableOpacity
-                        key={opt}
-                        onPress={() => {
-                          if (activeTypeIndex !== null) {
-                            updateExpenseField(activeTypeIndex, 'expenseType', opt);
-                          }
-                          setShowTypePicker(false);
-                        }}
-                        style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' }}
-                      >
-                        <Text style={{
-                          color: activeTypeIndex !== null && opt === expenses[activeTypeIndex]?.expenseType ? '#125EC9' : '#374151',
-                          fontFamily: activeTypeIndex !== null && opt === expenses[activeTypeIndex]?.expenseType ? 'Inter_700Bold' : 'Inter_400Regular'
-                        }}>{opt}</Text>
-                      </TouchableOpacity>
+                      <View key={opt} style={{ borderBottomWidth: 1, borderBottomColor: '#F1F5F9' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                          <TouchableOpacity
+                            onPress={() => {
+                              if (activeTypeIndex !== null) {
+                                updateExpenseField(activeTypeIndex, 'expenseType', opt);
+                              }
+                              setShowTypePicker(false);
+                            }}
+                            style={{ flex: 1, paddingVertical: 12 }}
+                          >
+                            <Text style={{
+                              color: activeTypeIndex !== null && opt === expenses[activeTypeIndex]?.expenseType ? '#125EC9' : '#374151',
+                              fontFamily: activeTypeIndex !== null && opt === expenses[activeTypeIndex]?.expenseType ? 'Inter_700Bold' : 'Inter_400Regular'
+                            }}>{opt}</Text>
+                          </TouchableOpacity>
+                          {customExpenseTypes.includes(opt) && (
+                            <TouchableOpacity
+                              onPress={() => {
+                                setEditingExpenseType(opt);
+                                setEditedExpenseTypeName(opt);
+                              }}
+                              style={{ paddingHorizontal: 10, paddingVertical: 8 }}
+                            >
+                              <Text style={{ color: '#125EC9', fontFamily: 'Inter_600SemiBold', fontSize: 12 }}>Edit</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                        {editingExpenseType === opt && (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', paddingBottom: 8 }}>
+                            <TextInput
+                              value={editedExpenseTypeName}
+                              onChangeText={setEditedExpenseTypeName}
+                              placeholder="Rename type"
+                              style={{ flex: 1, backgroundColor: '#F3F4F6', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, color: '#374151' }}
+                            />
+                            <TouchableOpacity onPress={saveExpenseTypeRename} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
+                              <Text style={{ color: '#125EC9', fontFamily: 'Inter_600SemiBold', fontSize: 12 }}>Save</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity onPress={() => setEditingExpenseType(null)} style={{ paddingHorizontal: 6, paddingVertical: 8 }}>
+                              <Text style={{ color: '#6B7280', fontFamily: 'Inter_500Medium', fontSize: 12 }}>Cancel</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
                     ))}
                   </ScrollView>
                   <View style={{ borderTopWidth: 1, borderTopColor: '#E5E7EB', paddingTop: 10, marginTop: 10, flexDirection: 'row', alignItems: 'center' }}>
@@ -1000,26 +1083,14 @@ export default function ExpenseScreen() {
                       style={{ flex: 1, backgroundColor: '#F3F4F6', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, marginRight: 8, color: '#374151' }}
                     />
                     <TouchableOpacity
-                      onPress={() => {
-                        if (newTypeName.trim()) {
-                          const trimmed = newTypeName.trim();
-                          if (!expenseTypes.includes(trimmed)) {
-                            setExpenseTypes([...expenseTypes, trimmed]);
-                          }
-                          if (activeTypeIndex !== null) {
-                            updateExpenseField(activeTypeIndex, 'expenseType', trimmed);
-                          }
-                          setNewTypeName('');
-                          setShowTypePicker(false);
-                        }
-                      }}
+                      onPress={addCustomExpenseType}
                       style={{ backgroundColor: '#125EC9', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6 }}
                     >
                       <Text style={{ color: '#fff', fontFamily: 'Inter_600SemiBold', fontSize: 12 }}>Add</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
-              </TouchableOpacity>
+              </View>
             </Modal>
 
             {expenses.map((exp, index) => {

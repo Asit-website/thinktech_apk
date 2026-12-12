@@ -1305,12 +1305,56 @@ export async function listMyTickets() {
   return resp.data;
 }
 
+async function sendTicketFormDataNative(endpoint, method, formData) {
+  const token = await AsyncStorage.getItem('auth_token');
+  const deviceFingerprint = await AsyncStorage.getItem('device_fingerprint');
+  const headers = {
+    Accept: 'application/json',
+    'X-App-Platform': 'mobile-apk',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (deviceFingerprint) headers['x-device-fingerprint'] = deviceFingerprint;
+
+  const fetchResp = await fetch(`${API_BASE_URL}${endpoint}`, {
+    method,
+    headers,
+    body: formData,
+  });
+
+  const text = await fetchResp.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch (_) {
+    data = { message: text || `Request failed with status ${fetchResp.status}` };
+  }
+
+  if (!fetchResp.ok) {
+    const err = new Error(data?.message || `Request failed with status ${fetchResp.status}`);
+    err.response = { status: fetchResp.status, data };
+    throw err;
+  }
+  return data;
+}
+
 export async function createTicket(data) {
+  const isFormData = Boolean(
+    data && ((typeof FormData !== 'undefined' && data instanceof FormData) || data?._parts)
+  );
+  if (isFormData && Platform.OS !== 'web') {
+    return sendTicketFormDataNative('/tickets', 'POST', data);
+  }
   const resp = await api.post('/tickets', data);
   return resp.data;
 }
 
 export async function updateTicket(id, data) {
+  const isFormData = Boolean(
+    data && ((typeof FormData !== 'undefined' && data instanceof FormData) || data?._parts)
+  );
+  if (isFormData && Platform.OS !== 'web') {
+    return sendTicketFormDataNative(`/tickets/${id}`, 'PATCH', data);
+  }
   const resp = await api.patch(`/tickets/${id}`, data);
   return resp.data;
 }
